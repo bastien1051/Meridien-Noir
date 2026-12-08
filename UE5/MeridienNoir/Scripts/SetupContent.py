@@ -175,46 +175,88 @@ def try_material():
             node.set_editor_property("parameter_name", name)
             return node
 
-        def world_tex(name, x, y, normal=False):
-            obj = tex_object(name, x, y)
+        def mask(src, r, g, b, x, y):
+            node = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x, y)
+            node.set_editor_property("r", r)
+            node.set_editor_property("g", g)
+            node.set_editor_property("b", b)
+            node.set_editor_property("a", False)
+            mel.connect_material_expressions(src, "", node, "Input")
+            return node
+
+        def divide(a, b, x, y):
+            node = mel.create_material_expression(mat, unreal.MaterialExpressionDivide, x, y)
+            mel.connect_material_expressions(a, "", node, "A")
+            mel.connect_material_expressions(b, "", node, "B")
+            return node
+
+        def mul(a, a_pin, b, x, y):
+            node = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, x, y)
+            mel.connect_material_expressions(a, a_pin, node, "A")
+            mel.connect_material_expressions(b, "", node, "B")
+            return node
+
+        def add(a, b, x, y):
+            node = mel.create_material_expression(mat, unreal.MaterialExpressionAdd, x, y)
+            mel.connect_material_expressions(a, "", node, "A")
+            mel.connect_material_expressions(b, "", node, "B")
+            return node
+
+        wp = mel.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -2400, 0)
+        tile = scalar("UVScale", 200.0, -2400, 220)
+        uv_yz = divide(mask(wp, False, True, True, -2100, -80), tile, -1800, -80)
+        uv_xz = divide(mask(wp, True, False, True, -2100, 40), tile, -1800, 40)
+        uv_xy = divide(mask(wp, True, True, False, -2100, 160), tile, -1800, 160)
+
+        normal_ws = mel.create_material_expression(mat, unreal.MaterialExpressionPixelNormalWS, -2400, 420)
+        normal_abs = mel.create_material_expression(mat, unreal.MaterialExpressionAbs, -2200, 420)
+        mel.connect_material_expressions(normal_ws, "", normal_abs, "Input")
+        axis_x = mask(normal_abs, True, False, False, -1900, 360)
+        axis_y = mask(normal_abs, False, True, False, -1900, 460)
+        axis_z = mask(normal_abs, False, False, True, -1900, 560)
+        weight_sum = add(add(axis_x, axis_y, -1600, 420), axis_z, -1400, 460)
+        weight_x = divide(axis_x, weight_sum, -1200, 360)
+        weight_y = divide(axis_y, weight_sum, -1200, 460)
+        weight_z = divide(axis_z, weight_sum, -1200, 560)
+
+        def triplanar(name, y, normal=False):
+            obj = tex_object(name, -1700, y)
             if not normal:
                 white = lib.load_asset("/Engine/EngineResources/WhiteSquareTexture")
                 if white:
                     obj.set_editor_property("texture", white)
-            sample = mel.create_material_expression(mat, unreal.MaterialExpressionWorldAlignedTexture, x + 400, y)
-            if normal:
-                sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-            try:
-                sample.set_editor_property("texture_size", 200.0)
-            except Exception:
-                pass
-            mel.connect_material_expressions(obj, "", sample, "TextureObject")
-            mel.connect_material_expressions(tile, "", sample, "TextureSize")
-            return sample
+            blended = None
+            for uv, weight, yy in ((uv_yz, weight_x, y), (uv_xz, weight_y, y + 70), (uv_xy, weight_z, y + 140)):
+                sample = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -700, yy)
+                if normal:
+                    sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+                mel.connect_material_expressions(obj, "", sample, "TextureObject")
+                mel.connect_material_expressions(uv, "", sample, "Coordinates")
+                weighted = mul(sample, "RGB", weight, -350, yy)
+                blended = weighted if blended is None else add(blended, weighted, -120, yy)
+            return blended
 
-        tile = scalar("UVScale", 250.0, -1700, 0)
-        base_sample = world_tex("BaseColorTex", -1500, -200)
-        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -900, 40)
-        tinted = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -400, -80)
-        mel.connect_material_expressions(base_sample, "RGB", tinted, "A")
-        mel.connect_material_expressions(tint, "", tinted, "B")
+        base_sample = triplanar("BaseColorTex", -200)
+        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -200, 40)
+        tinted = mul(base_sample, "", tint, 80, -40)
         mel.connect_material_property(tinted, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
-        normal_sample = world_tex("NormalTex", -1500, 280, True)
-        vertex_n = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 480)
-        use_normal = scalar("UseNormal", 1.0, -900, 640)
-        normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -400, 360)
+        normal_sample = triplanar("NormalTex", 280, True)
+        vertex_n = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -200, 520)
+        use_normal = scalar("UseNormal", 1.0, -200, 680)
+        normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 80, 400)
         mel.connect_material_expressions(vertex_n, "", normal_blend, "A")
-        mel.connect_material_expressions(normal_sample, "RGB", normal_blend, "B")
+        mel.connect_material_expressions(normal_sample, "", normal_blend, "B")
         mel.connect_material_expressions(use_normal, "", normal_blend, "Alpha")
         mel.connect_material_property(normal_blend, "", unreal.MaterialProperty.MP_NORMAL)
 
-        rough_value = scalar("Roughness", 0.75, -1500, 700)
-        rough_sample = world_tex("RoughnessTex", -1500, 860)
-        use_rough = scalar("UseRoughTex", 0.0, -900, 1040)
-        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -400, 860)
+        rough_value = scalar("Roughness", 0.75, -200, 820)
+        rough_sample = triplanar("RoughnessTex", 900)
+        rough_r = mask(rough_sample, True, False, False, 40, 900)
+        use_rough = scalar("UseRoughTex", 0.0, -200, 1040)
+        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 200, 900)
         mel.connect_material_expressions(rough_value, "", blend, "A")
-        mel.connect_material_expressions(rough_sample, "R", blend, "B")
+        mel.connect_material_expressions(rough_r, "", blend, "B")
         mel.connect_material_expressions(use_rough, "", blend, "Alpha")
         mel.connect_material_property(blend, "", unreal.MaterialProperty.MP_ROUGHNESS)
 
@@ -225,7 +267,7 @@ def try_material():
 
         mel.recompile_material(mat)
         lib.save_asset(path)
-        print("M_Surface reconstruit (textures, UV, rugosite, emissif).")
+        print("M_Surface triplanaire : UVScale en centimetres, normal et roughness branches.")
     except Exception as exc:
         print("Materiau non cree (le jeu reste jouable avec les materiaux moteur) :", exc)
 
