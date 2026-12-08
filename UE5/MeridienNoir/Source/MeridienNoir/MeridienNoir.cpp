@@ -1,6 +1,7 @@
 #include "MeridienNoir.h"
 #include "Modules/ModuleManager.h"
 #include "HAL/IConsoleManager.h"
+DEFINE_LOG_CATEGORY(LogMeridien);
 
 class FMeridienNoirModule : public FDefaultGameModuleImpl
 {
