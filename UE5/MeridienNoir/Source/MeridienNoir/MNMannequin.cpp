@@ -243,10 +243,6 @@ void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Ti
 		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), FVector(11.f, 0.f, -6.f), Face, Size, Lens, Glow);
 		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), FVector(11.f, 3.2f, -6.f), Face, Size, Lens, Glow);
 	}
-	else if (Costume == EMNCostume::Guard)
-	{
-		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cube.Cube"), FVector(2.f, 0.f, 6.f), FRotator::ZeroRotator, FVector(0.22f, 0.26f, 0.1f), FLinearColor(0.05f, 0.07f, 0.16f), FLinearColor::Black);
-	}
 	UE_LOG(LogMeridien, Display, TEXT("Personnage %s : mesh %s"), Who, Body ? *Body->GetPathName() : TEXT("ABSENT"));
 }
 
@@ -291,13 +287,13 @@ void MNMannequin::ApplyVision(UCameraComponent* Camera, bool bNightVision, bool 
 	{
 		PP.ColorSaturation = FVector4(0.25f, 0.85f, 0.3f, 1.f);
 		PP.ColorContrast = FVector4(1.05f, 1.12f, 1.02f, 1.f);
-		PP.ColorGain = FVector4(0.62f, 0.92f, 0.66f, 1.f);
-		PP.SceneColorTint = FLinearColor(0.78f, 1.f, 0.82f);
-		PP.FilmGrainIntensity = 0.5f;
-		PP.VignetteIntensity = 0.62f;
-		PP.BloomIntensity = 0.45f;
-		PP.BloomThreshold = 0.55f;
-		PP.AutoExposureBias = EV + 0.35f;
+		PP.ColorGain = FVector4(0.95f, 1.35f, 1.f, 1.f);
+		PP.SceneColorTint = FLinearColor(0.82f, 1.f, 0.86f);
+		PP.FilmGrainIntensity = 0.35f;
+		PP.VignetteIntensity = 0.35f;
+		PP.BloomIntensity = 0.55f;
+		PP.BloomThreshold = 0.45f;
+		PP.AutoExposureBias = EV + 2.6f;
 	}
 	else
 	{

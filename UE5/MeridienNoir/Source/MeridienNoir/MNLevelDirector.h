@@ -60,6 +60,7 @@ protected:
 
 	AActor* SpawnMesh(const FVector& Loc, const FVector& Scale, const FRotator& Rot, UStaticMesh* Mesh, const FLinearColor& Color, bool bBlock, float Roughness = 0.8f, float Metallic = 0.f, float UVScale = 1.f, const TCHAR* Diffuse = nullptr, const TCHAR* Normal = nullptr, const TCHAR* Rough = nullptr);
 	void SpawnContainer(const FVector& Ground, float YawDeg, const FLinearColor& Tint, int32 Floors);
+	void DressFacade(const FVector& Center, const FVector& Scale);
 	bool SpawnProp(const TCHAR* Id, const FVector& Loc, const FRotator& Rot, float ExtraScale = 1.f);
 	void SetShotKey(const FVector& Loc, float Intensity, const FLinearColor& Color);
 	AMNShootableLight* SpawnLamp(const FName& Id, const FVector& Loc, bool bShadow);
