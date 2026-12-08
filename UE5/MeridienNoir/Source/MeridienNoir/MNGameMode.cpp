@@ -1,5 +1,6 @@
 #include "MNGameMode.h"
 #include "MeridienNoir.h"
+#include "MNMannequin.h"
 #include "MNCharacter.h"
 #include "MNGameInstance.h"
 #include "MNHostage.h"
@@ -192,6 +193,48 @@ void AMNGameMode::StartTraining()
 	}
 }
 
+void AMNGameMode::EnsureShotHero()
+{
+	APlayerController* Any = UGameplayStatics::GetPlayerController(this, 0);
+	if (!Any)
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Build Heros : aucun PlayerController."));
+		return;
+	}
+	AMNCharacter* Hero = Cast<AMNCharacter>(Any->GetPawn());
+	if (!Hero)
+	{
+		TArray<AActor*> Found;
+		UGameplayStatics::GetAllActorsOfClass(this, AMNCharacter::StaticClass(), Found);
+		Hero = Found.Num() > 0 ? Cast<AMNCharacter>(Found[0]) : nullptr;
+		if (!Hero)
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FVector Loc = Director ? Director->PlayerStart() : FVector(0.f, -400.f, 200.f);
+			Hero = GetWorld()->SpawnActor<AMNCharacter>(Loc, FRotator(0.f, 90.f, 0.f), Params);
+		}
+		if (Hero)
+		{
+			Any->Possess(Hero);
+		}
+	}
+	if (Hero)
+	{
+		Hero->SetActorHiddenInGame(false);
+		Hero->UpdateCostume();
+		const bool bMesh = MNMannequin::HasBody(Hero->GetMesh());
+		UE_LOG(LogMeridien, Display, TEXT("Build Heros : %s mesh %s pos %s"),
+			*Hero->GetName(),
+			bMesh ? *Hero->GetMesh()->GetSkeletalMeshAsset()->GetPathName() : TEXT("ABSENT"),
+			*Hero->GetActorLocation().ToCompactString());
+	}
+	else
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Build Heros : spawn echoue."));
+	}
+}
+
 void AMNGameMode::ReturnToTitle()
 {
 	bMissionActive = false;
@@ -356,10 +399,8 @@ void AMNGameMode::StageShot()
 	}
 	else
 	{
-		if (!bMissionActive)
-		{
-			StartMarseille();
-		}
+		bMissionActive = true;
+		EnsureShotHero();
 		if (PC) PC->HideMenus();
 	}
 	if (Director)

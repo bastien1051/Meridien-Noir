@@ -1,4 +1,5 @@
 #include "MNShootableLight.h"
+#include "MeridienNoir.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -45,10 +46,10 @@ AMNShootableLight::AMNShootableLight()
 	Spot->SetMobility(EComponentMobility::Movable);
 	Spot->SetupAttachment(Bulb);
 	Spot->SetRelativeRotation(FRotator(-80.f, 0.f, 0.f));
-	Spot->SetIntensity(28000.f);
+	Spot->SetIntensity(90000.f);
 	Spot->SetAttenuationRadius(Range);
-	Spot->SetInnerConeAngle(18.f);
-	Spot->SetOuterConeAngle(42.f);
+	Spot->SetInnerConeAngle(22.f);
+	Spot->SetOuterConeAngle(58.f);
 	Spot->SetLightColor(FLinearColor(1.f, 0.58f, 0.22f));
 	Spot->SetCastShadows(false);
 	Spot->SetUseInverseSquaredFalloff(true);
@@ -56,10 +57,42 @@ AMNShootableLight::AMNShootableLight()
 	Fill = CreateDefaultSubobject<UPointLightComponent>(TEXT("Fill"));
 	Fill->SetMobility(EComponentMobility::Movable);
 	Fill->SetupAttachment(Bulb);
-	Fill->SetIntensity(3500.f);
-	Fill->SetAttenuationRadius(700.f);
+	Fill->SetIntensity(22000.f);
+	Fill->SetAttenuationRadius(2200.f);
 	Fill->SetLightColor(FLinearColor(1.f, 0.64f, 0.3f));
 	Fill->SetCastShadows(false);
+}
+
+void AMNShootableLight::UseStreetLampMesh(UStaticMesh* LampMesh)
+{
+	if (!LampMesh || !Pole)
+	{
+		return;
+	}
+	const FBox Box = LampMesh->GetBoundingBox();
+	const float MaxDim = (Box.Max - Box.Min).GetAbsMax();
+	const float Unit = (MaxDim > 1.f && MaxDim < 25.f) ? 100.f : 1.f;
+	Pole->SetStaticMesh(LampMesh);
+	Pole->SetRelativeScale3D(FVector(Unit));
+	Pole->SetRelativeLocation(FVector(0.f, 0.f, -Box.Min.Z * Unit));
+	Pole->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (Bulb)
+	{
+		Bulb->SetVisibility(false);
+	}
+	const float Top = (Box.Max.Z - Box.Min.Z) * Unit;
+	if (Spot)
+	{
+		Spot->AttachToComponent(Pole, FAttachmentTransformRules::KeepRelativeTransform);
+		Spot->SetRelativeLocation(FVector(0.f, 0.f, Top * 0.92f));
+		Spot->SetRelativeRotation(FRotator(-70.f, 0.f, 0.f));
+	}
+	if (Fill)
+	{
+		Fill->AttachToComponent(Pole, FAttachmentTransformRules::KeepRelativeTransform);
+		Fill->SetRelativeLocation(FVector(0.f, 0.f, Top * 0.9f));
+	}
+	UE_LOG(LogMeridien, Display, TEXT("Prop street_lamp_01 sur le lampadaire %s."), *GetName());
 }
 
 void AMNShootableLight::SetLit(bool bOn)

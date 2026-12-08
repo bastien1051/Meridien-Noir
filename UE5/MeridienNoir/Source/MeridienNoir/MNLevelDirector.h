@@ -70,6 +70,7 @@ protected:
 	void FrameCamera(const FVector& Eye, const FVector& Focus, float Fov);
 	AMNGuard* FindGuard(FName Id) const;
 	void ApplyColor(UPrimitiveComponent* Comp, const FLinearColor& Color, float Roughness, float Metallic, float UVScale, const TCHAR* Diffuse, const TCHAR* Normal, const TCHAR* Rough);
+	static UStaticMesh* LoadPropMesh(const TCHAR* Id);
 	UStaticMesh* CubeMesh();
 	UStaticMesh* CylinderMesh();
 	UStaticMesh* SphereMesh();

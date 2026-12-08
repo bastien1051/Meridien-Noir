@@ -32,7 +32,7 @@ void AMNGuard::BeginPlay()
 
 void AMNGuard::ApplyLook()
 {
-	FLinearColor Color(0.045f, 0.065f, 0.14f);
+	FLinearColor Color(0.16f, 0.22f, 0.48f);
 	const TCHAR* Who = TEXT("garde");
 	EMNCostume Costume = EMNCostume::Guard;
 	if (bCivilian)

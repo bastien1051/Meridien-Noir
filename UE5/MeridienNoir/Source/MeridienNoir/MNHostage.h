@@ -21,6 +21,5 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Otage")
 	void FreeHostage();
 
-protected:
 	void TryLoadMesh();
 };

@@ -16,7 +16,7 @@ public:
 	FName LightId = NAME_None;
 
 	UPROPERTY(EditAnywhere, Category = "Lumiere")
-	float Range = 1800.f;
+	float Range = 3400.f;
 
 	UPROPERTY(EditAnywhere, Category = "Lumiere")
 	float Lux = 0.85f;
@@ -29,6 +29,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Lumiere")
 	void SetLit(bool bOn);
+	void UseStreetLampMesh(class UStaticMesh* LampMesh);
 
 	UFUNCTION(BlueprintCallable, Category = "Lumiere")
 	void ShootOut();

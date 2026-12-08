@@ -33,7 +33,6 @@ MODEL_IDS = [
     "Barrel_01",
     "modular_chainlink_fence",
     "street_lamp_01",
-    "ship_pinnace",
     "lifebuoy",
     "concrete_road_barrier",
     "hanging_industrial_lamp",
@@ -122,15 +121,32 @@ def download_model(asset_id):
     urls = []
     walk_urls(meta, urls)
     fbx = None
-    for url in urls:
-        if "/fbx/1k/" in url and url.lower().endswith(".fbx"):
-            fbx = url
-            break
+    fbx_size = 0
+    def find_fbx(node):
+        nonlocal fbx, fbx_size
+        if isinstance(node, dict):
+            url = node.get("url")
+            if isinstance(url, str) and "/fbx/1k/" in url and url.lower().endswith(".fbx"):
+                fbx = url
+                fbx_size = int(node.get("size") or 0)
+                return
+            for value in node.values():
+                find_fbx(value)
+                if fbx:
+                    return
+    find_fbx(meta)
     if not fbx:
         print("  pas de FBX 1k pour", asset_id)
         return False
+    if fbx_size > 8 * 1024 * 1024:
+        print("  ignore", asset_id, "FBX", fbx_size, "octets (> 8 Mo)")
+        return False
     fbx_path = os.path.join(folder, asset_id + ".fbx")
     if not save(fbx, fbx_path):
+        return False
+    if os.path.getsize(fbx_path) > 8 * 1024 * 1024:
+        print("  ignore", asset_id, "fichier > 8 Mo")
+        os.remove(fbx_path)
         return False
     referenced = set()
     try:

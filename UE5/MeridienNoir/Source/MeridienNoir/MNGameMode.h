@@ -97,6 +97,7 @@ public:
 private:
 	float SubtitleLeft = 0.f;
 	void EnsureDirector(EMNLevelId Level);
+	void EnsureShotHero();
 	UMNSaveGame* MakeSave() const;
 	void ApplySave(UMNSaveGame* Save);
 };

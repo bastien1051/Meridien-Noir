@@ -9,7 +9,8 @@ public class MeridienNoir : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"RenderCore"
+			"RenderCore",
+			"AssetRegistry"
 		});
 
 		PublicDependencyModuleNames.AddRange(new string[]

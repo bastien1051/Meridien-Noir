@@ -8,6 +8,14 @@ class UBlendSpace;
 class UCameraComponent;
 class USkeletalMeshComponent;
 
+enum class EMNCostume : uint8
+{
+	Plain,
+	Hero,
+	Guard,
+	Hostage
+};
+
 UCLASS()
 class MERIDIENNOIR_API UMNMannequinAnimInstance : public UAnimSingleNodeInstance
 {
@@ -16,6 +24,13 @@ class MERIDIENNOIR_API UMNMannequinAnimInstance : public UAnimSingleNodeInstance
 public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+
+	UPROPERTY()
+	FLinearColor BodyTint = FLinearColor(0.1f, 0.12f, 0.16f);
+
+	EMNCostume Costume = EMNCostume::Plain;
+
+	int32 TintFrames = 0;
 
 private:
 	void LoadClips();
@@ -34,14 +49,6 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UAnimationAsset> Current;
-};
-
-enum class EMNCostume : uint8
-{
-	Plain,
-	Hero,
-	Guard,
-	Hostage
 };
 
 namespace MNMannequin

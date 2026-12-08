@@ -83,8 +83,8 @@ void AMNCharacter::LoadAppearance()
 void AMNCharacter::UpdateCostume()
 {
 	const FLinearColor Color = bDisguised
-		? FLinearColor(0.78f, 0.4f, 0.07f)
-		: FLinearColor(0.035f, 0.04f, 0.05f);
+		? FLinearColor(0.85f, 0.42f, 0.08f)
+		: FLinearColor(0.1f, 0.11f, 0.14f);
 	MNMannequin::Dress(GetMesh(), Color, TEXT("heros"), bDisguised ? EMNCostume::Plain : EMNCostume::Hero);
 }
 

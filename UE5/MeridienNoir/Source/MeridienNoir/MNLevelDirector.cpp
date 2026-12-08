@@ -27,6 +27,7 @@
 #include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextureCube.h"
 #include "EngineUtils.h"
@@ -83,11 +84,18 @@ void AMNLevelDirector::ApplyColor(UPrimitiveComponent* Comp, const FLinearColor&
 		if (UTexture2D* Tex = LoadTex(Normal))
 		{
 			MID->SetTextureParameterValue(TEXT("NormalTex"), Tex);
+			MID->SetScalarParameterValue(TEXT("UseNormal"), 1.f);
 		}
 		if (UTexture2D* Tex = LoadTex(RoughMap))
 		{
 			MID->SetTextureParameterValue(TEXT("RoughnessTex"), Tex);
 			MID->SetScalarParameterValue(TEXT("UseRoughTex"), 1.f);
+		}
+		static TSet<FName> Logged;
+		if (Diffuse && !Logged.Contains(Diffuse))
+		{
+			Logged.Add(Diffuse);
+			UE_LOG(LogMeridien, Display, TEXT("Texture %s : %s"), Diffuse, LoadTex(Diffuse) ? TEXT("ok") : TEXT("ABSENTE"));
 		}
 		Comp->SetMaterial(0, MID);
 		return;
@@ -140,23 +148,34 @@ void AMNLevelDirector::SpawnContainer(const FVector& Ground, float YawDeg, const
 	for (int32 Floor = 0; Floor < Floors; ++Floor)
 	{
 		const FVector Loc = Ground + FVector(0.f, 0.f, (Floor + 0.5f) * Height * 100.f);
-		SpawnMesh(Loc, FVector(Length, Width, Height), Yaw, CubeMesh(), Tint, true, 0.55f, 0.65f, 6.f,
+		SpawnMesh(Loc, FVector(Length, Width, Height), Yaw, CubeMesh(), Tint, true, 0.55f, 0.65f, 180.f,
 			TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
 		const FVector Door = Loc + Forward * (Length * 50.f - 6.f);
 		SpawnMesh(Door, FVector(0.08f, Width * 0.9f, Height * 0.86f), Yaw, CubeMesh(), Tint * 0.35f, true, 0.7f, 0.2f, 2.f, nullptr, nullptr, nullptr);
 	}
 }
 
-UStaticMesh* LoadNamedProp(const TCHAR* Id)
+UStaticMesh* AMNLevelDirector::LoadPropMesh(const TCHAR* Id)
 {
-	const FString Candidates[] = {
-		FString::Printf(TEXT("/Game/External/Models/%s.%s"), Id, Id),
-		FString::Printf(TEXT("/Game/External/Models/%s/%s.%s"), Id, Id, Id),
-		FString::Printf(TEXT("/Game/External/Models/%s_1k.%s_1k"), Id, Id),
-	};
-	for (const FString& Path : Candidates)
+	const FString Needle(Id);
+	const FString Direct = FString::Printf(TEXT("/Game/External/Models/%s.%s"), Id, Id);
+	if (UStaticMesh* DirectMesh = LoadObject<UStaticMesh>(nullptr, *Direct, nullptr, LOAD_NoWarn))
 	{
-		if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Path, nullptr, LOAD_NoWarn))
+		return DirectMesh;
+	}
+	FAssetRegistryModule& Assets = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+	TArray<FString> Scan;
+	Scan.Add(TEXT("/Game/External/Models"));
+	Assets.Get().ScanPathsSynchronous(Scan, true);
+	TArray<FAssetData> Found;
+	Assets.Get().GetAssetsByPath(TEXT("/Game/External/Models"), Found, true);
+	for (const FAssetData& Data : Found)
+	{
+		if (!Data.AssetName.ToString().Contains(Needle))
+		{
+			continue;
+		}
+		if (UStaticMesh* Mesh = Cast<UStaticMesh>(Data.GetAsset()))
 		{
 			return Mesh;
 		}
@@ -166,9 +185,10 @@ UStaticMesh* LoadNamedProp(const TCHAR* Id)
 
 bool AMNLevelDirector::SpawnProp(const TCHAR* Id, const FVector& Loc, const FRotator& Rot, float ExtraScale)
 {
-	UStaticMesh* Mesh = LoadNamedProp(Id);
+	UStaticMesh* Mesh = LoadPropMesh(Id);
 	if (!Mesh)
 	{
+		UE_LOG(LogMeridien, Warning, TEXT("Prop %s ABSENT."), Id);
 		return false;
 	}
 	const FBox Box = Mesh->GetBoundingBox();
@@ -225,6 +245,7 @@ AMNShootableLight* AMNLevelDirector::SpawnLamp(const FName& Id, const FVector& L
 	Lamp->LightId = Id;
 	Lamp->bCastShadow = bShadow;
 	Lamp->SetLit(true);
+	Lamp->UseStreetLampMesh(LoadPropMesh(TEXT("street_lamp_01")));
 	Spawned.Add(Lamp);
 	return Lamp;
 }
@@ -342,7 +363,7 @@ void AMNLevelDirector::SpawnSky()
 		if (UDirectionalLightComponent* Dir = Cast<UDirectionalLightComponent>(Moon->GetLightComponent()))
 		{
 			Dir->SetMobility(EComponentMobility::Movable);
-			Dir->SetIntensity(0.45f);
+			Dir->SetIntensity(1.6f);
 			Dir->SetLightColor(FLinearColor(0.62f, 0.74f, 1.f));
 			Dir->SetCastShadows(true);
 			Dir->SetAtmosphereSunLight(true);
@@ -364,12 +385,12 @@ void AMNLevelDirector::SpawnSky()
 		{
 			SkyComp->SetCubemap(NightHDR);
 			SkyComp->SourceType = SLS_SpecifiedCubemap;
-			SkyComp->SetIntensity(0.85f);
+			SkyComp->SetIntensity(2.4f);
 			UE_LOG(LogMeridien, Display, TEXT("SkyLight : cubemap %s"), *NightHDR->GetPathName());
 		}
 		else
 		{
-			SkyComp->SetIntensity(0.28f);
+			SkyComp->SetIntensity(1.5f);
 			SkyComp->SetLightColor(FLinearColor(0.18f, 0.24f, 0.4f));
 			SkyComp->RecaptureSky();
 			UE_LOG(LogMeridien, Display, TEXT("SkyLight : pas de HDRI, recapture du ciel nocturne."));
@@ -382,9 +403,9 @@ void AMNLevelDirector::SpawnSky()
 	{
 		UExponentialHeightFogComponent* Fog = FogActor->GetComponent();
 		Fog->SetMobility(EComponentMobility::Movable);
-		Fog->SetFogDensity(0.01f);
+		Fog->SetFogDensity(0.005f);
 		Fog->SetFogHeightFalloff(0.22f);
-		Fog->SetFogInscatteringColor(FLinearColor(0.015f, 0.02f, 0.04f));
+		Fog->SetFogInscatteringColor(FLinearColor(0.05f, 0.06f, 0.09f));
 		Fog->SetVolumetricFog(true);
 		Fog->VolumetricFogDistance = 3500.f;
 		Fog->VolumetricFogExtinctionScale = 0.22f;
@@ -400,11 +421,11 @@ void AMNLevelDirector::SpawnSky()
 		PP->Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 		PP->Settings.AutoExposureApplyPhysicalCameraExposure = true;
 		PP->Settings.bOverride_AutoExposureBias = true;
-		PP->Settings.AutoExposureBias = 0.f;
+		PP->Settings.AutoExposureBias = 1.f;
 		PP->Settings.bOverride_AutoExposureMinBrightness = true;
-		PP->Settings.AutoExposureMinBrightness = -1.f;
+		PP->Settings.AutoExposureMinBrightness = 0.f;
 		PP->Settings.bOverride_AutoExposureMaxBrightness = true;
-		PP->Settings.AutoExposureMaxBrightness = 1.f;
+		PP->Settings.AutoExposureMaxBrightness = 2.f;
 		PP->Settings.bOverride_AutoExposureSpeedUp = true;
 		PP->Settings.AutoExposureSpeedUp = 4.f;
 		PP->Settings.bOverride_AutoExposureSpeedDown = true;
@@ -470,12 +491,12 @@ void AMNLevelDirector::BuildMarseille()
 	const TCHAR* QuayN = TEXT("concrete_floor_worn_001_nor_gl_1k");
 	const TCHAR* QuayR = TEXT("concrete_floor_worn_001_rough_1k");
 
-	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.62f, 0.62f, 0.64f), true, 0.88f, 0.f, 36.f, QuayD, QuayN, QuayR);
+	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.62f, 0.62f, 0.64f), true, 0.88f, 0.f, 350.f, QuayD, QuayN, QuayR);
 	SpawnMesh(FVector(0.f, 7200.f, -40.f), FVector(120.f, 40.f, 0.15f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.012f, 0.02f, 0.03f), false, 0.04f, 0.08f, 14.f, nullptr, nullptr, nullptr);
 
-	SpawnMesh(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 3.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 3.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 3.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
 
 	SpawnMesh(FVector(-1600.f, 200.f, 120.f), FVector(18.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 8.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
 	SpawnMesh(FVector(200.f, 200.f, 120.f), FVector(6.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 6.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
@@ -490,34 +511,44 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnContainer(FVector(250.f, 2700.f, 0.f), 90.f, Green, 1);
 	SpawnContainer(FVector(200.f, 2300.f, 0.f), 0.f, Red, 2);
 
-	if (!SpawnProp(TEXT("wooden_crate_01"), FVector(720.f, 260.f, 0.f), FRotator(0.f, 18.f, 0.f)))
+	const TCHAR* Crates[] = { TEXT("wooden_crate_01"), TEXT("old_military_crate") };
+	for (int32 Index = 0; Index < 8; ++Index)
 	{
-		SpawnMesh(FVector(720.f, 260.f, 55.f), FVector(1.2f, 0.8f, 1.1f), FRotator(0.f, 18.f, 0.f), CubeMesh(), FLinearColor(0.45f, 0.32f, 0.18f), true, 0.75f, 0.f, 2.f, nullptr, nullptr, nullptr);
+		const float X = -600.f + (Index % 4) * 420.f;
+		const float Y = 500.f + (Index / 4) * 900.f;
+		if (!SpawnProp(Crates[Index % 2], FVector(X, Y, 0.f), FRotator(0.f, Index * 17.f, 0.f)))
+		{
+			SpawnMesh(FVector(X, Y, 50.f), FVector(1.15f, 0.8f, 1.f), FRotator(0.f, Index * 17.f, 0.f), CubeMesh(), FLinearColor(0.45f, 0.32f, 0.18f), true, 0.75f, 0.f, 200.f, nullptr, nullptr, nullptr);
+		}
 	}
-	SpawnProp(TEXT("wooden_crate_01"), FVector(860.f, 1580.f, 0.f), FRotator(0.f, -12.f, 0.f));
-	SpawnProp(TEXT("old_military_crate"), FVector(-860.f, 2360.f, 0.f), FRotator(0.f, 8.f, 0.f));
-	SpawnProp(TEXT("Barrel_01"), FVector(980.f, 340.f, 0.f), FRotator(0.f, 20.f, 0.f));
-	SpawnProp(TEXT("Barrel_01"), FVector(1060.f, 420.f, 0.f), FRotator(0.f, 70.f, 0.f));
-	SpawnProp(TEXT("lifebuoy"), FVector(1560.f, 860.f, 120.f), FRotator(90.f, 180.f, 0.f));
-	SpawnProp(TEXT("concrete_road_barrier"), FVector(-780.f, 40.f, 0.f), FRotator(0.f, 90.f, 0.f));
+	for (int32 Index = 0; Index < 6; ++Index)
+	{
+		SpawnProp(TEXT("Barrel_01"), FVector(1100.f + (Index % 3) * 90.f, 300.f + (Index / 3) * 700.f, 0.f), FRotator(0.f, Index * 30.f, 0.f));
+	}
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		SpawnProp(TEXT("lifebuoy"), FVector(1700.f, 600.f + Index * 700.f, 130.f), FRotator(90.f, 180.f, 0.f));
+		SpawnProp(TEXT("concrete_road_barrier"), FVector(-1400.f + Index * 500.f, 80.f, 0.f), FRotator(0.f, 90.f, 0.f));
+	}
+	SpawnProp(TEXT("hanging_industrial_lamp"), FVector(1600.f, 1600.f, 420.f), FRotator::ZeroRotator);
+	SpawnProp(TEXT("hanging_industrial_lamp"), FVector(-1750.f, 2050.f, 320.f), FRotator::ZeroRotator);
 	SpawnProp(TEXT("street_lamp_01"), FVector(460.f, 640.f, 0.f), FRotator::ZeroRotator);
 	SpawnProp(TEXT("street_lamp_01"), FVector(1500.f, 2100.f, 0.f), FRotator(0.f, 180.f, 0.f));
-	SpawnProp(TEXT("hanging_industrial_lamp"), FVector(-1750.f, 2050.f, 320.f), FRotator::ZeroRotator);
 
-	SpawnMesh(FVector(2400.f, 1600.f, 700.f), FVector(0.5f, 0.5f, 14.f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.4f, 0.75f, 4.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-	SpawnMesh(FVector(1800.f, 1600.f, 1350.f), FVector(12.f, 0.35f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Steel, false, 0.4f, 0.75f, 4.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-	if (!SpawnProp(TEXT("ship_pinnace"), FVector(1500.f, 4700.f, 0.f), FRotator(0.f, -80.f, 0.f)))
-	{
-		SpawnMesh(FVector(1400.f, 4500.f, 40.f), FVector(5.4f, 1.5f, 0.55f), FRotator(0.f, 8.f, 0.f), CubeMesh(), FLinearColor(0.18f, 0.16f, 0.14f), true, 0.45f, 0.15f, 3.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), nullptr);
-		SpawnMesh(FVector(1550.f, 4480.f, 110.f), FVector(1.8f, 1.15f, 0.7f), FRotator(0.f, 8.f, 0.f), CubeMesh(), FLinearColor(0.22f, 0.2f, 0.18f), true, 0.6f, 0.f, 2.f, nullptr, nullptr, nullptr);
-	}
+	SpawnMesh(FVector(2400.f, 1600.f, 700.f), FVector(0.45f, 0.45f, 14.f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.4f, 0.75f, 250.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+	SpawnMesh(FVector(1700.f, 1600.f, 1380.f), FVector(14.f, 0.4f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Steel, false, 0.4f, 0.75f, 250.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+	const FLinearColor Hull(0.22f, 0.2f, 0.18f);
+	SpawnMesh(FVector(900.f, 4550.f, 55.f), FVector(2.4f, 1.7f, 0.7f), FRotator(0.f, 6.f, 0.f), CubeMesh(), Hull, true, 0.5f, 0.1f, 180.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), nullptr);
+	SpawnMesh(FVector(1300.f, 4520.f, 48.f), FVector(4.6f, 1.25f, 0.55f), FRotator(0.f, 6.f, 0.f), CubeMesh(), Hull, true, 0.5f, 0.1f, 180.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), nullptr);
+	SpawnMesh(FVector(1750.f, 4490.f, 40.f), FVector(2.2f, 0.55f, 0.32f), FRotator(0.f, 6.f, 0.f), CubeMesh(), Hull * 0.8f, true, 0.5f, 0.1f, 180.f, TEXT("rusty_metal_02_diff_1k"), nullptr, nullptr);
+	SpawnMesh(FVector(1180.f, 4520.f, 115.f), FVector(1.5f, 1.05f, 0.7f), FRotator(0.f, 6.f, 0.f), CubeMesh(), FLinearColor(0.35f, 0.32f, 0.28f), true, 0.7f, 0.f, 200.f, nullptr, nullptr, nullptr);
 
-	SpawnMesh(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 4.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 4.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 4.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(-1200.f, 2300.f, 160.f), FVector(0.3f, 3.5f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 4.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(-1200.f, 3300.f, 160.f), FVector(0.3f, 2.2f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 4.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(-1800.f, 2950.f, 330.f), FVector(12.f, 9.f, 0.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.9f, 0.f, 6.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1200.f, 2300.f, 160.f), FVector(0.3f, 3.5f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1200.f, 3300.f, 160.f), FVector(0.3f, 2.2f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1800.f, 2950.f, 330.f), FVector(12.f, 9.f, 0.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.9f, 0.f, 250.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(-1900.f, 2200.f, 45.f), FVector(1.6f, 0.8f, 0.8f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.4f, 0.28f, 0.16f), true, 0.7f, 0.f, 2.f, nullptr, nullptr, nullptr);
 	APointLight* OfficeFill = GetWorld()->SpawnActor<APointLight>(FVector(-1800.f, 2900.f, 220.f), FRotator::ZeroRotator);
 	if (OfficeFill)
@@ -534,10 +565,13 @@ void AMNLevelDirector::BuildMarseille()
 		Spawned.Add(OfficeFill);
 	}
 
-	SpawnMesh(FVector(400.f, 8200.f, 200.f), FVector(28.f, 18.f, 8.f), FRotator::ZeroRotator, SphereMesh(), Concrete, false);
-	SpawnMesh(FVector(400.f, 8600.f, 900.f), FVector(7.f, 10.f, 4.f), FRotator::ZeroRotator, CubeMesh(), Concrete, false);
-	SpawnMesh(FVector(400.f, 9000.f, 1400.f), FVector(3.f, 3.f, 9.f), FRotator::ZeroRotator, CubeMesh(), Concrete, false);
-	SpawnMesh(FVector(400.f, 9000.f, 1900.f), FVector(2.2f, 2.2f, 2.2f), FRotator::ZeroRotator, SphereMesh(), FLinearColor(0.5f, 0.48f, 0.4f), false);
+	const FLinearColor Stone(0.55f, 0.52f, 0.46f);
+	SpawnMesh(FVector(400.f, 7600.f, 40.f), FVector(36.f, 20.f, 0.8f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.7f, false, 0.9f, 0.f, 400.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(400.f, 8200.f, 140.f), FVector(22.f, 14.f, 1.6f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.75f, false, 0.9f, 0.f, 350.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(400.f, 8600.f, 380.f), FVector(7.f, 18.f, 3.6f), FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.75f, 0.f, 220.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(400.f, 9100.f, 620.f), FVector(3.4f, 3.4f, 7.5f), FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.7f, 0.f, 180.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(400.f, 9100.f, 1080.f), FVector(2.2f, 2.2f, 1.4f), FRotator::ZeroRotator, SphereMesh(), Stone, false, 0.6f, 0.f, 150.f, nullptr, nullptr, nullptr);
+	SpawnMesh(FVector(400.f, 9100.f, 1220.f), FVector(0.28f, 0.28f, 2.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.85f, 0.8f, 0.6f), false);
 
 	APointLight* Church = GetWorld()->SpawnActor<APointLight>(FVector(400.f, 9100.f, 1500.f), FRotator::ZeroRotator);
 	if (Church)
@@ -581,6 +615,10 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnLamp(TEXT("prom"), FVector(1300.f, 2200.f, 0.f), false);
 	SpawnLamp(TEXT("dock"), FVector(1400.f, 4000.f, 0.f), false);
 	SpawnLamp(TEXT("office"), FVector(-1900.f, 2300.f, 40.f), false);
+	SpawnLamp(TEXT("quay2"), FVector(800.f, 1100.f, 0.f), false);
+	SpawnLamp(TEXT("quay3"), FVector(-200.f, 2700.f, 0.f), false);
+	SpawnLamp(TEXT("west"), FVector(-1400.f, 1600.f, 0.f), false);
+	SpawnLamp(TEXT("water"), FVector(1700.f, 3400.f, 0.f), false);
 
 	SpawnGuard(TEXT("approach"), TEXT("Rondier"), FVector(-200.f, -200.f, 0.f),
 		{ FVector(-400.f, -300.f, 0.f), FVector(400.f, -300.f, 0.f), FVector(400.f, 50.f, 0.f), FVector(-400.f, 50.f, 0.f) },
@@ -613,6 +651,14 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnPoint(EMNInteractKind::Exfil, TEXT("exfil"), FVector(1200.f, 4200.f, 120.f), FText::FromString(TEXT("Embarquer")));
 	SpawnPoint(EMNInteractKind::HideSpot, TEXT("hide"), FVector(-900.f, 2400.f, 80.f), FText::FromString(TEXT("Cachette")));
 	SpawnPoint(EMNInteractKind::Outfit, TEXT("outfit"), FVector(650.f, -40.f, 100.f), FText::FromString(TEXT("Enfiler la tenue")));
+
+	FActorSpawnParameters HeroParams;
+	HeroParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (AMNCharacter* Hero = GetWorld()->SpawnActor<AMNCharacter>(StartLocation, FRotator(0.f, 90.f, 0.f), HeroParams))
+	{
+		Hero->UpdateCostume();
+		Spawned.Add(Hero);
+	}
 
 	if (AMNGameMode* Mode = Cast<AMNGameMode>(UGameplayStatics::GetGameMode(this)))
 	{
@@ -894,12 +940,17 @@ void AMNLevelDirector::LogBuildStats(const TCHAR* Label) const
 	}
 	int32 Heroes = 0;
 	int32 HeroMeshes = 0;
-	if (const AMNCharacter* Hero = Cast<AMNCharacter>(UGameplayStatics::GetPlayerPawn(this, 0)))
+	TArray<AActor*> HeroActors;
+	UGameplayStatics::GetAllActorsOfClass(this, AMNCharacter::StaticClass(), HeroActors);
+	for (AActor* Actor : HeroActors)
 	{
 		++Heroes;
-		if (MNMannequin::HasBody(Hero->GetMesh()))
+		if (const AMNCharacter* Hero = Cast<AMNCharacter>(Actor))
 		{
-			++HeroMeshes;
+			if (MNMannequin::HasBody(Hero->GetMesh()))
+			{
+				++HeroMeshes;
+			}
 		}
 	}
 	UE_LOG(LogMeridien, Display, TEXT("Build %s : meshes %d/%d, lumieres %d, heros %d (mesh %d), gardes %d (mesh %d), otages %d (mesh %d)"),

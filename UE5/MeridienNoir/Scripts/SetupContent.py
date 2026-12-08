@@ -72,6 +72,10 @@ def import_models():
         for name in files:
             if not name.lower().endswith((".fbx", ".gltf", ".glb")):
                 continue
+            full = os.path.join(dirpath, name)
+            if os.path.getsize(full) > 8 * 1024 * 1024:
+                print("ignore FBX trop lourd", name)
+                continue
             task = unreal.AssetImportTask()
             task.filename = os.path.join(dirpath, name)
             task.destination_path = "/Game/External/Models"
@@ -133,34 +137,47 @@ def try_material():
                 node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
             return node
 
-        uv = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -1500, 0)
-        scale = scalar("UVScale", 1.0, -1500, 220)
-        tiled = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -1200, 40)
-        mel.connect_material_expressions(uv, "", tiled, "A")
-        mel.connect_material_expressions(scale, "", tiled, "B")
+        def tex_object(name, x, y):
+            node = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, x, y)
+            node.set_editor_property("parameter_name", name)
+            return node
 
-        base_tex = tex("BaseColorTex", -900, -180)
-        mel.connect_material_expressions(tiled, "", base_tex, "UVs")
-        white = lib.load_asset("/Engine/EngineResources/WhiteSquareTexture")
-        if white:
-            base_tex.set_editor_property("texture", white)
-        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -900, 80)
-        tinted = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -500, -40)
-        mel.connect_material_expressions(base_tex, "RGB", tinted, "A")
+        def world_tex(name, x, y, normal=False):
+            obj = tex_object(name, x, y)
+            if not normal:
+                white = lib.load_asset("/Engine/EngineResources/WhiteSquareTexture")
+                if white:
+                    obj.set_editor_property("texture", white)
+            sample = mel.create_material_expression(mat, unreal.MaterialExpressionWorldAlignedTexture, x + 400, y)
+            if normal:
+                sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+            mel.connect_material_expressions(obj, "", sample, "TextureObject")
+            mel.connect_material_expressions(tile, "", sample, "TextureSize")
+            return sample
+
+        tile = scalar("UVScale", 250.0, -1700, 0)
+        base_sample = world_tex("BaseColorTex", -1500, -200)
+        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -900, 40)
+        tinted = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -400, -80)
+        mel.connect_material_expressions(base_sample, "RGB", tinted, "A")
         mel.connect_material_expressions(tint, "", tinted, "B")
         mel.connect_material_property(tinted, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
-        normal = tex("NormalTex", -900, 300, True)
-        mel.connect_material_expressions(tiled, "", normal, "UVs")
-        mel.connect_material_property(normal, "RGB", unreal.MaterialProperty.MP_NORMAL)
+        normal_sample = world_tex("NormalTex", -1500, 280, True)
+        vertex_n = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 480)
+        use_normal = scalar("UseNormal", 0.0, -900, 640)
+        normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -400, 360)
+        mel.connect_material_expressions(vertex_n, "", normal_blend, "A")
+        mel.connect_material_expressions(normal_sample, "RGB", normal_blend, "B")
+        mel.connect_material_expressions(use_normal, "", normal_blend, "Alpha")
+        mel.connect_material_property(normal_blend, "", unreal.MaterialProperty.MP_NORMAL)
 
-        rough_value = scalar("Roughness", 0.75, -900, 560)
-        rough_tex = tex("RoughnessTex", -900, 720)
-        mel.connect_material_expressions(tiled, "", rough_tex, "UVs")
-        use_rough = scalar("UseRoughTex", 0.0, -900, 920)
-        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -480, 680)
+        rough_value = scalar("Roughness", 0.75, -1500, 700)
+        rough_sample = world_tex("RoughnessTex", -1500, 860)
+        use_rough = scalar("UseRoughTex", 0.0, -900, 1040)
+        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -400, 860)
         mel.connect_material_expressions(rough_value, "", blend, "A")
-        mel.connect_material_expressions(rough_tex, "R", blend, "B")
+        mel.connect_material_expressions(rough_sample, "R", blend, "B")
         mel.connect_material_expressions(use_rough, "", blend, "Alpha")
         mel.connect_material_property(blend, "", unreal.MaterialProperty.MP_ROUGHNESS)
 
