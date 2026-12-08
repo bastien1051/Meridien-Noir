@@ -1508,6 +1508,11 @@ void AMNLevelDirector::PrepareShot(FName ShotName)
 			Player->UnCrouch();
 		}
 		Place(Player, FVector(-1500.f, 1750.f, 100.f), FRotator(0.f, 80.f, 0.f));
+		if (AMNGuard* Body = FindGuard(TEXT("office")))
+		{
+			Place(Body, FVector(-1680.f, 1900.f, 90.f), FRotator(0.f, 200.f, 0.f));
+			Body->Neutralize(true);
+		}
 		TArray<AActor*> Hostages;
 		UGameplayStatics::GetAllActorsOfClass(this, AMNHostage::StaticClass(), Hostages);
 		if (Hostages.Num() > 0)

@@ -1,14 +1,20 @@
 #include "MNMannequin.h"
 #include "MeridienNoir.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Animation/BlendSpace.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
 #include "MNCharacter.h"
 #include "MNGuard.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#if WITH_EDITOR
+#include "AssetCompilingManager.h"
+#endif
 
 namespace
 {
@@ -36,6 +42,15 @@ namespace
 		}
 	}
 
+	bool IsAnimClipName(const FString& Name)
+	{
+		return Name == TEXT("Idle") || Name == TEXT("Walk") || Name == TEXT("Run")
+			|| Name == TEXT("Crouch_Walk") || Name == TEXT("Death")
+			|| Name.StartsWith(TEXT("Idle_")) || Name.StartsWith(TEXT("Walk_"))
+			|| Name.StartsWith(TEXT("Run_")) || Name.StartsWith(TEXT("Crouch_Walk_"))
+			|| Name.StartsWith(TEXT("Death_"));
+	}
+
 	USkeletalMesh* LoadBody(EMNCostume Costume)
 	{
 		if (const TCHAR* Role = RoleName(Costume))
@@ -44,6 +59,38 @@ namespace
 			if (USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Custom, nullptr, LOAD_NoWarn))
 			{
 				return Mesh;
+			}
+			const FString Folder = FString::Printf(TEXT("/Game/Characters/Custom/%s"), Role);
+			FAssetRegistryModule& Assets = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+			TArray<FString> Scan;
+			Scan.Add(Folder);
+			Assets.Get().ScanPathsSynchronous(Scan, true);
+			TArray<FAssetData> Found;
+			Assets.Get().GetAssetsByPath(*Folder, Found, true);
+			USkeletalMesh* Best = nullptr;
+			float BestScore = -1.f;
+			for (const FAssetData& Data : Found)
+			{
+				if (IsAnimClipName(Data.AssetName.ToString()))
+				{
+					continue;
+				}
+				USkeletalMesh* Mesh = Cast<USkeletalMesh>(Data.GetAsset());
+				if (!Mesh)
+				{
+					continue;
+				}
+				const float Score = Mesh->GetBounds().BoxExtent.SizeSquared();
+				if (Score > BestScore)
+				{
+					Best = Mesh;
+					BestScore = Score;
+				}
+			}
+			if (Best)
+			{
+				UE_LOG(LogMeridien, Display, TEXT("Mesh %s : repli %s"), Role, *Best->GetPathName());
+				return Best;
 			}
 		}
 		static const TCHAR* Paths[] = {
@@ -64,8 +111,47 @@ namespace
 			{
 				return Clip;
 			}
+			const FString Folder = FString::Printf(TEXT("/Game/Characters/Custom/%s"), Role);
+			FAssetRegistryModule& Assets = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+			TArray<FString> Scan;
+			Scan.Add(Folder);
+			Assets.Get().ScanPathsSynchronous(Scan, true);
+			TArray<FAssetData> Found;
+			Assets.Get().GetAssetsByPath(*Folder, Found, true);
+			for (const FAssetData& Data : Found)
+			{
+				if (!Data.AssetName.ToString().Equals(Token, ESearchCase::IgnoreCase))
+				{
+					continue;
+				}
+				if (UAnimationAsset* Clip = Cast<UAnimationAsset>(Data.GetAsset()))
+				{
+					return Clip;
+				}
+			}
 		}
 		return nullptr;
+	}
+
+	bool IsCustomMesh(const USkeletalMesh* Mesh)
+	{
+		return Mesh && Mesh->GetPathName().Contains(TEXT("/Game/Characters/Custom/"));
+	}
+
+	void FinishMesh(USkeletalMesh* Body)
+	{
+#if WITH_EDITOR
+		if (!Body || !Body->IsCompiling())
+		{
+			return;
+		}
+		UE_LOG(LogMeridien, Display, TEXT("Mesh %s : compilation"), *Body->GetName());
+		FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+		if (Body)
+		{
+			UE_LOG(LogMeridien, Display, TEXT("Mesh %s pret"), *Body->GetName());
+		}
 	}
 }
 
@@ -77,53 +163,66 @@ void UMNMannequinAnimInstance::NativeInitializeAnimation()
 
 void UMNMannequinAnimInstance::LoadClips()
 {
-	Idle = LoadRoleAnim(Costume, TEXT("Idle"));
-	Walk = LoadRoleAnim(Costume, TEXT("Walk"));
-	Run = LoadRoleAnim(Costume, TEXT("Run"));
-	CrouchWalk = LoadRoleAnim(Costume, TEXT("Crouch_Walk"));
-	Death = LoadRoleAnim(Costume, TEXT("Death"));
-	if (!Idle)
+	const USkeletalMesh* Body = nullptr;
+	if (const USkeletalMeshComponent* Comp = GetSkelMeshComponent())
 	{
-		static const TCHAR* IdlePaths[] = {
-			TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle"),
-			TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle"),
-		};
-		Idle = LoadFirst<UAnimationAsset>(IdlePaths, UE_ARRAY_COUNT(IdlePaths));
+		Body = Comp->GetSkeletalMeshAsset();
 	}
-	if (!Walk)
+	const bool bCustom = IsCustomMesh(Body);
+	const bool bIdle = LoadRoleAnim(Costume, TEXT("Idle")) != nullptr;
+	const bool bWalk = LoadRoleAnim(Costume, TEXT("Walk")) != nullptr;
+	const bool bRun = LoadRoleAnim(Costume, TEXT("Run")) != nullptr;
+	const bool bCrouch = LoadRoleAnim(Costume, TEXT("Crouch_Walk")) != nullptr;
+	const bool bDeath = LoadRoleAnim(Costume, TEXT("Death")) != nullptr;
+	Idle = bIdle ? LoadRoleAnim(Costume, TEXT("Idle")) : nullptr;
+	Walk = bWalk ? LoadRoleAnim(Costume, TEXT("Walk")) : nullptr;
+	Run = bRun ? LoadRoleAnim(Costume, TEXT("Run")) : nullptr;
+	CrouchWalk = bCrouch ? LoadRoleAnim(Costume, TEXT("Crouch_Walk")) : nullptr;
+	Death = bDeath ? LoadRoleAnim(Costume, TEXT("Death")) : nullptr;
+	if (!bCustom)
 	{
-		static const TCHAR* WalkPaths[] = {
-			TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Walk_Fwd.MM_Walk_Fwd"),
-			TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Walk_Fwd.MM_Walk_Fwd"),
-		};
-		Walk = LoadFirst<UAnimationAsset>(WalkPaths, UE_ARRAY_COUNT(WalkPaths));
+		if (!Idle)
+		{
+			static const TCHAR* IdlePaths[] = {
+				TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle"),
+				TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle"),
+			};
+			Idle = LoadFirst<UAnimationAsset>(IdlePaths, UE_ARRAY_COUNT(IdlePaths));
+		}
+		if (!Walk)
+		{
+			static const TCHAR* WalkPaths[] = {
+				TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Walk_Fwd.MM_Walk_Fwd"),
+				TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Walk_Fwd.MM_Walk_Fwd"),
+			};
+			Walk = LoadFirst<UAnimationAsset>(WalkPaths, UE_ARRAY_COUNT(WalkPaths));
+		}
+		if (!Run)
+		{
+			static const TCHAR* RunPaths[] = {
+				TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
+				TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
+			};
+			Run = LoadFirst<UAnimationAsset>(RunPaths, UE_ARRAY_COUNT(RunPaths));
+		}
+		if (!Walk && !Run)
+		{
+			static const TCHAR* BlendPaths[] = {
+				TEXT("/Game/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
+				TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
+			};
+			WalkRun = LoadFirst<UBlendSpace>(BlendPaths, UE_ARRAY_COUNT(BlendPaths));
+		}
 	}
-	if (!Run)
-	{
-		static const TCHAR* RunPaths[] = {
-			TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
-			TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
-		};
-		Run = LoadFirst<UAnimationAsset>(RunPaths, UE_ARRAY_COUNT(RunPaths));
-	}
-	if (!Walk && !Run)
-	{
-		static const TCHAR* BlendPaths[] = {
-			TEXT("/Game/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
-			TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
-		};
-		WalkRun = LoadFirst<UBlendSpace>(BlendPaths, UE_ARRAY_COUNT(BlendPaths));
-	}
-	if (Idle || Walk || Run || CrouchWalk)
-	{
-		UE_LOG(LogMeridien, Display, TEXT("Clips %s : idle %s, walk %s, run %s, crouch %s, mort %s"),
-			RoleName(Costume) ? RoleName(Costume) : TEXT("Manny"),
-			Idle ? TEXT("ok") : TEXT("manny/absent"),
-			Walk ? TEXT("ok") : TEXT("manny/absent"),
-			Run ? TEXT("ok") : TEXT("absent"),
-			CrouchWalk ? TEXT("ok") : TEXT("absent"),
-			Death ? TEXT("ok") : TEXT("absent"));
-	}
+	bDeathHeld = false;
+	Current = nullptr;
+	UE_LOG(LogMeridien, Display, TEXT("Clips %s : idle %s, walk %s, run %s, crouch %s, mort %s"),
+		RoleName(Costume) ? RoleName(Costume) : TEXT("Manny"),
+		bIdle ? TEXT("ok") : TEXT("absent"),
+		bWalk ? TEXT("ok") : TEXT("absent"),
+		bRun ? TEXT("ok") : TEXT("absent"),
+		bCrouch ? TEXT("ok") : TEXT("absent"),
+		bDeath ? TEXT("ok") : TEXT("absent"));
 }
 
 void UMNMannequinAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -131,7 +230,8 @@ void UMNMannequinAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	if (USkeletalMeshComponent* BodyMesh = GetSkelMeshComponent())
 	{
-		if (TintFrames < 8)
+		const bool bCustom = IsCustomMesh(BodyMesh->GetSkeletalMeshAsset());
+		if (!bCustom && TintFrames < 8)
 		{
 			++TintFrames;
 			MNMannequin::ApplyTint(BodyMesh, BodyTint);
@@ -150,14 +250,32 @@ void UMNMannequinAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		bDead = Guard->bDown;
 	}
 
-	UAnimationAsset* Desired = Idle.Get();
-	bool bLoop = true;
 	if (bDead && Death)
 	{
-		Desired = Death.Get();
-		bLoop = false;
+		if (const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(Death.Get()))
+		{
+			const float Length = Seq->GetPlayLength();
+			if (Current.Get() != Death.Get())
+			{
+				SetAnimationAsset(Death.Get(), false, 1.f);
+				SetPlaying(true);
+				Current = Death;
+				bDeathHeld = false;
+			}
+			else if (!bDeathHeld && Length > 0.f && GetCurrentTime() >= Length - 0.05f)
+			{
+				SetPlaying(false);
+				SetPosition(FMath::Max(0.f, Length - 0.02f), false);
+				bDeathHeld = true;
+			}
+		}
+		return;
 	}
-	else if (bCrouch && CrouchWalk)
+	bDeathHeld = false;
+
+	UAnimationAsset* Desired = Idle.Get();
+	bool bLoop = true;
+	if (bCrouch && CrouchWalk)
 	{
 		Desired = CrouchWalk.Get();
 	}
@@ -296,10 +414,14 @@ void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Ti
 	MeshComp->SetRelativeScale3D(FVector::OneVector);
 	MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	USkeletalMesh* Body = LoadBody(Costume);
+	const bool bCustom = IsCustomMesh(Body);
 	if (Body)
 	{
+		FinishMesh(Body);
+		MeshComp->SetVisibility(true);
 		MeshComp->SetSkeletalMeshAsset(Body);
 		MeshComp->SetAnimInstanceClass(UMNMannequinAnimInstance::StaticClass());
+		MeshComp->InitAnim(true);
 		if (UMNMannequinAnimInstance* Anim = Cast<UMNMannequinAnimInstance>(MeshComp->GetAnimInstance()))
 		{
 			Anim->BodyTint = Tint;
@@ -308,9 +430,12 @@ void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Ti
 			Anim->LoadClips();
 		}
 	}
-	ApplyTint(MeshComp, Tint);
+	if (!bCustom)
+	{
+		ApplyTint(MeshComp, Tint);
+	}
 	ClearGear(MeshComp);
-	if (Costume == EMNCostume::Hero)
+	if (!bCustom && Costume == EMNCostume::Hero)
 	{
 		const FLinearColor Lens(0.15f, 1.f, 0.35f);
 		const FLinearColor Glow(0.2f, 2.f, 0.4f);

@@ -39,7 +39,7 @@ void AMNGuard::ApplyLook()
 	{
 		Color = FLinearColor(0.75f, 0.38f, 0.06f);
 		Who = TEXT("docker");
-		Costume = EMNCostume::Plain;
+		Costume = EMNCostume::Guard;
 	}
 	else if (bEnforcer)
 	{
@@ -164,8 +164,12 @@ void AMNGuard::Neutralize(bool bLethal)
 	if (USkeletalMeshComponent* MeshComp = GetMesh())
 	{
 		MeshComp->SetSimulatePhysics(false);
-		MeshComp->SetRelativeRotation(FRotator(0.f, -90.f, 80.f));
-		MeshComp->SetRelativeLocation(FVector(0.f, 30.f, -40.f));
+		const UMNMannequinAnimInstance* Anim = Cast<UMNMannequinAnimInstance>(MeshComp->GetAnimInstance());
+		if (!Anim || !Anim->HasDeath())
+		{
+			MeshComp->SetRelativeRotation(FRotator(0.f, -90.f, 80.f));
+			MeshComp->SetRelativeLocation(FVector(0.f, 30.f, -40.f));
+		}
 	}
 }
 

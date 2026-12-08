@@ -84,41 +84,339 @@ def import_external():
     print("Import textures :", len(tasks))
 
 
-def import_characters():
-    """FBX Mixamo : Content/External/Characters/{Hero,Guard,Hostage}/Nom.fbx
+ANIM_CLIPS = ("Idle", "Walk", "Run", "Crouch_Walk", "Death")
+ROLES = ("Hero", "Guard", "Hostage")
 
-    Noms attendus : Hero.fbx ou Guard.fbx ou Hostage.fbx (mesh),
-    Idle.fbx, Walk.fbx, Run.fbx, Crouch_Walk.fbx, Death.fbx.
-    Pas de limite de 8 Mo : un perso skinné est plus lourd qu'un prop.
-    """
-    roles = ("Hero", "Guard", "Hostage")
-    tasks = []
-    for role in roles:
+
+def set_prop(obj, names, value, label, quiet=False):
+    """UE 5.8 a retire le prefixe b_ de plusieurs proprietes Interchange."""
+    for name in names:
+        try:
+            obj.set_editor_property(name, value)
+            if not quiet:
+                shout("%s.%s = %s" % (label, name, value))
+            return True
+        except Exception as exc:
+            shout("%s.%s absent (%s)" % (label, name, exc))
+    return False
+
+
+def list_role_assets(dest):
+    lib = unreal.EditorAssetLibrary
+    if not lib.does_directory_exist(dest):
+        return []
+    found = []
+    for asset_path in lib.list_assets(dest, True, False):
+        asset = lib.load_asset(asset_path)
+        if asset:
+            found.append(asset)
+    return found
+
+
+def is_anim_token(name):
+    for token in ANIM_CLIPS:
+        if name == token or name.startswith(token + "_") or name.startswith(token):
+            return True
+    return False
+
+
+def role_materials(mesh):
+    paths = []
+    try:
+        slots = mesh.get_editor_property("materials")
+    except Exception:
+        return paths
+    for slot in slots:
+        mat = None
+        try:
+            mat = slot.get_editor_property("material_interface")
+        except Exception:
+            mat = getattr(slot, "material_interface", None)
+        if mat:
+            paths.append(str(mat.get_path_name()))
+    return paths
+
+
+def texture_used_by(tex_path, material_paths):
+    try:
+        refs = unreal.EditorAssetLibrary.find_package_referencers_for_asset(tex_path, False)
+    except Exception:
+        return True
+    for ref in refs:
+        ref_s = str(ref)
+        for mat in material_paths:
+            if ref_s and (ref_s in mat or mat.startswith(ref_s)):
+                return True
+    return False
+
+
+def delete_asset(asset, reason):
+    path = asset.get_path_name()
+    ok = unreal.EditorAssetLibrary.delete_asset(path)
+    shout("Nettoyage %s : %s (%s)" % (path, "supprime" if ok else "ECHEC", reason))
+    return ok
+
+
+def cleanup_role_junk(role, mesh):
+    dest = "/Game/Characters/Custom/" + role
+    if not mesh:
+        return
+    skeleton = mesh.get_editor_property("skeleton")
+    physics = None
+    try:
+        physics = mesh.get_editor_property("physics_asset")
+    except Exception:
+        physics = None
+    keep = {mesh.get_path_name()}
+    if skeleton:
+        keep.add(skeleton.get_path_name())
+    if physics:
+        keep.add(physics.get_path_name())
+    materials = role_materials(mesh)
+    removed = 0
+    for asset in list_role_assets(dest):
+        path = asset.get_path_name()
+        if path in keep:
+            continue
+        name = asset.get_name()
+        if isinstance(asset, unreal.SkeletalMesh):
+            if delete_asset(asset, "mesh d'anim " + name):
+                removed += 1
+            continue
+        if isinstance(asset, unreal.Skeleton):
+            used_by_clip = False
+            for clip in ANIM_CLIPS:
+                anim = clip_asset(role, clip)
+                if anim:
+                    try:
+                        used_by_clip = anim.get_editor_property("skeleton") == asset
+                    except Exception:
+                        used_by_clip = False
+                    if used_by_clip:
+                        break
+            if used_by_clip:
+                continue
+            if delete_asset(asset, "squelette doublon " + name):
+                removed += 1
+            continue
+        if asset.get_class().get_name() in ("PhysicsAsset",):
+            if is_anim_token(name) and delete_asset(asset, "physique " + name):
+                removed += 1
+            continue
+        if isinstance(asset, unreal.Texture):
+            duplicate = is_anim_token(name) or name.endswith(("_1", "_01", "_2", "_02"))
+            if duplicate and not texture_used_by(path, materials):
+                if delete_asset(asset, "texture doublon " + name):
+                    removed += 1
+    shout("Nettoyage %s : %d assets d'anim retires" % (role, removed))
+
+
+def make_interchange_task(filename, destination, destination_name):
+    task = unreal.AssetImportTask()
+    task.filename = filename
+    task.destination_path = destination
+    task.destination_name = destination_name
+    task.automated = True
+    task.save = True
+    task.replace_existing = True
+    return task
+
+
+def skeletal_pipeline():
+    pipeline = unreal.InterchangeGenericAssetsPipeline()
+    mesh_pipe = pipeline.get_editor_property("mesh_pipeline")
+    set_prop(mesh_pipe, ("import_skeletal_meshes",), True, "Mesh")
+    set_prop(mesh_pipe, ("import_static_meshes",), False, "Mesh")
+    try:
+        behavior = unreal.InterchangeCombineSkeletalMeshesBehavior.BY_SKELETON
+        set_prop(mesh_pipe, ("combine_skeletal_meshes_behavior",), behavior, "Mesh")
+    except Exception as exc:
+        shout("combine_skeletal_meshes_behavior absent (%s)" % exc)
+    material = pipeline.get_editor_property("material_pipeline")
+    set_prop(material, ("import_materials", "b_import_materials"), True, "Material")
+    return pipeline
+
+
+def animation_pipeline(skeleton):
+    pipeline = unreal.InterchangeGenericAssetsPipeline()
+    mesh_pipe = pipeline.get_editor_property("mesh_pipeline")
+    set_prop(mesh_pipe, ("import_skeletal_meshes",), False, "Mesh")
+    set_prop(mesh_pipe, ("import_static_meshes",), False, "Mesh")
+    common = pipeline.get_editor_property("common_skeletal_meshes_and_animations_properties")
+    set_prop(common, ("import_only_animations",), True, "Skeletal")
+    set_prop(common, ("skeleton",), skeleton, "Skeletal")
+    anim = pipeline.get_editor_property("animation_pipeline")
+    set_prop(anim, ("import_animations",), True, "Anim")
+    material = pipeline.get_editor_property("material_pipeline")
+    set_prop(material, ("import_materials", "b_import_materials"), False, "Material")
+    return pipeline
+
+
+def import_task(task):
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    imported = []
+    for path in list(task.imported_object_paths):
+        asset = unreal.EditorAssetLibrary.load_asset(str(path))
+        if asset:
+            imported.append(asset)
+    return imported
+
+
+def find_skeletal_mesh(role):
+    dest = "/Game/Characters/Custom/" + role
+    exact = unreal.EditorAssetLibrary.load_asset(dest + "/" + role)
+    if isinstance(exact, unreal.SkeletalMesh):
+        return exact
+    best = None
+    best_size = -1.0
+    for asset in list_role_assets(dest):
+        if not isinstance(asset, unreal.SkeletalMesh) or is_anim_token(asset.get_name()):
+            continue
+        bounds = asset.get_bounds()
+        extent = bounds.box_extent
+        size = extent.x * extent.x + extent.y * extent.y + extent.z * extent.z
+        if size > best_size:
+            best = asset
+            best_size = size
+    if best and best.get_name() != role:
+        new_path = dest + "/" + role
+        ok = unreal.EditorAssetLibrary.rename_asset(best.get_path_name(), new_path)
+        shout("Mesh %s renomme vers %s : %s" % (best.get_name(), role, ok))
+        renamed = unreal.EditorAssetLibrary.load_asset(new_path)
+        if isinstance(renamed, unreal.SkeletalMesh):
+            return renamed
+    return best
+
+
+def find_body_fbx(folder, role):
+    exact = os.path.join(folder, role + ".fbx")
+    if os.path.isfile(exact):
+        return exact
+    if not os.path.isdir(folder):
+        return None
+    for name in sorted(os.listdir(folder)):
+        stem = os.path.splitext(name)[0]
+        if name.lower().endswith(".fbx") and stem not in ANIM_CLIPS:
+            return os.path.join(folder, name)
+    return None
+
+
+def import_role_mesh(role):
+    folder = os.path.join(CONTENT, "External", "Characters", role)
+    dest = "/Game/Characters/Custom/" + role
+    existing = find_skeletal_mesh(role)
+    if isinstance(existing, unreal.SkeletalMesh) and existing.get_name() == role:
+        shout("Mesh %s deja present : %s" % (role, existing.get_path_name()))
+        return existing
+    fbx = find_body_fbx(folder, role)
+    if not fbx:
+        shout("Mesh %s : ECHEC fbx absent" % role)
+        return existing
+    task = make_interchange_task(fbx, dest, role)
+    try:
+        task.options = skeletal_pipeline()
+    except Exception as exc:
+        shout("Mesh %s : pipeline squelette ECHEC %s" % (role, exc))
+    try:
+        import_task(task)
+    except Exception as exc:
+        shout("Mesh %s : ECHEC import %s" % (role, exc))
+        return None
+    mesh = find_skeletal_mesh(role)
+    if mesh:
+        shout("Mesh %s : %s" % (role, mesh.get_path_name()))
+    else:
+        shout("Mesh %s : ECHEC aucun SkeletalMesh" % role)
+    return mesh
+
+
+def clip_asset(role, clip):
+    path = "/Game/Characters/Custom/%s/%s" % (role, clip)
+    asset = unreal.EditorAssetLibrary.load_asset(path)
+    if asset and asset.get_class().get_name() in ("AnimSequence", "AnimMontage", "AnimComposite"):
+        return asset
+    for candidate in list_role_assets("/Game/Characters/Custom/" + role):
+        if candidate.get_class().get_name() == "AnimSequence" and candidate.get_name() == clip:
+            return candidate
+    return None
+
+
+def import_role_anim(role, clip, skeleton):
+    folder = os.path.join(CONTENT, "External", "Characters", role)
+    filename = os.path.join(folder, clip + ".fbx")
+    dest = "/Game/Characters/Custom/" + role
+    if not os.path.isfile(filename):
+        shout("Clip %s/%s : ECHEC fbx absent" % (role, clip))
+        return False
+    existing = clip_asset(role, clip)
+    if existing:
+        shout("Clip %s/%s deja present" % (role, clip))
+        return True
+    blocking = unreal.EditorAssetLibrary.load_asset(dest + "/" + clip)
+    if blocking and not isinstance(blocking, unreal.AnimSequence):
+        delete_asset(blocking, "remplace par une animation")
+    task = make_interchange_task(filename, dest, clip)
+    try:
+        task.options = animation_pipeline(skeleton)
+    except Exception as exc:
+        shout("Clip %s/%s : pipeline ECHEC %s" % (role, clip, exc))
+        return False
+    before = {asset.get_path_name() for asset in list_role_assets(dest)}
+    try:
+        imported = import_task(task)
+    except Exception as exc:
+        shout("Clip %s/%s : ECHEC import %s" % (role, clip, exc))
+        return False
+    anims = [asset for asset in imported if asset.get_class().get_name() == "AnimSequence"]
+    if not anims:
+        for asset in list_role_assets(dest):
+            if asset.get_path_name() not in before and asset.get_class().get_name() == "AnimSequence":
+                anims.append(asset)
+    if not anims:
+        shout("Clip %s/%s : ECHEC aucune AnimSequence" % (role, clip))
+        return False
+    anim = anims[0]
+    target = dest + "/" + clip
+    if anim.get_path_name() != target and anim.get_path_name() != target + "." + clip:
+        ok = unreal.EditorAssetLibrary.rename_asset(anim.get_path_name(), target)
+        shout("Clip %s renomme vers %s : %s" % (anim.get_name(), clip, ok))
+    # Un FBX d'anim peut encore deposer un mesh ou des textures. On les retire apres coup.
+    mesh = find_skeletal_mesh(role)
+    cleanup_role_junk(role, mesh)
+    return clip_asset(role, clip) is not None
+
+
+def log_role_clips(role):
+    states = []
+    for clip in ANIM_CLIPS:
+        states.append("ok" if clip_asset(role, clip) else "absent")
+    shout(
+        "Clips %s : idle %s, walk %s, run %s, crouch %s, mort %s"
+        % (role, states[0], states[1], states[2], states[3], states[4])
+    )
+
+
+def import_characters():
+    """Mesh <Role>.fbx, puis Idle/Walk/Run/Crouch_Walk/Death en animation seule sur son squelette."""
+    for role in ROLES:
         folder = os.path.join(CONTENT, "External", "Characters", role)
         if not os.path.isdir(folder):
-            print("Personnages : dossier absent", folder)
+            shout("Clips %s : ECHEC dossier absent" % role)
             continue
-        for name in sorted(os.listdir(folder)):
-            if not name.lower().endswith(".fbx"):
-                continue
-            asset_name = os.path.splitext(name)[0]
-            dest = "/Game/Characters/Custom/" + role
-            if already_imported(dest, asset_name):
-                continue
-            task = unreal.AssetImportTask()
-            task.filename = os.path.join(folder, name)
-            task.destination_path = dest
-            task.destination_name = asset_name
-            task.automated = True
-            task.save = True
-            task.replace_existing = False
-            tasks.append(task)
-            print("Personnage", role, name)
-    if not tasks:
-        print("Aucun FBX dans Content/External/Characters/{Hero,Guard,Hostage}")
-        return
-    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
-    print("Import personnages :", len(tasks))
+        mesh = import_role_mesh(role)
+        if not mesh:
+            log_role_clips(role)
+            continue
+        cleanup_role_junk(role, mesh)
+        skeleton = mesh.get_editor_property("skeleton")
+        if not skeleton:
+            shout("Clips %s : ECHEC squelette absent" % role)
+            log_role_clips(role)
+            continue
+        shout("Squelette %s : %s" % (role, skeleton.get_path_name()))
+        for clip in ANIM_CLIPS:
+            import_role_anim(role, clip, skeleton)
+        log_role_clips(role)
 
 
 def import_models():
@@ -275,15 +573,16 @@ def make_fab_task(filename, destination, with_pipeline):
         return task
     pipeline = unreal.InterchangeGenericAssetsPipeline()
     mesh_pipe = pipeline.get_editor_property("mesh_pipeline")
-    mesh_pipe.set_editor_property("b_import_static_meshes", True)
+    # 5.8 : import_static_meshes. L'ancien nom b_import_static_meshes n'existe plus.
+    set_prop(mesh_pipe, ("import_static_meshes",), True, "FabMesh")
+    set_prop(mesh_pipe, ("import_skeletal_meshes",), False, "FabMesh")
     common = mesh_pipe.get_editor_property("common_meshes_properties")
-    common.set_editor_property("force_all_mesh_as_type", unreal.InterchangeForceMeshType.IFMT_STATIC_MESH)
+    try:
+        set_prop(common, ("force_all_mesh_as_type",), unreal.InterchangeForceMeshType.IFMT_STATIC_MESH, "FabMesh")
+    except Exception as exc:
+        shout("Fab force_all_mesh_as_type absent (%s)" % exc)
     material = pipeline.get_editor_property("material_pipeline")
-    for prop in ("b_import_materials", "import_materials"):
-        try:
-            material.set_editor_property(prop, True)
-        except Exception:
-            pass
+    set_prop(material, ("import_materials", "b_import_materials"), True, "FabMaterial")
     task.options = pipeline
     return task
 
@@ -516,6 +815,53 @@ def try_material():
         print("Materiau non cree (le jeu reste jouable avec les materiaux moteur) :", exc)
 
 
+def is_normal_map(name):
+    low = name.lower()
+    return "normal" in low or "_nor" in low or low.endswith("_n")
+
+
+def clamp_one_texture(asset, max_size, character):
+    name = asset.get_name()
+    normal = is_normal_map(name)
+    if character:
+        group = unreal.TextureGroup.TEXTUREGROUP_CHARACTER_NORMAL_MAP if normal else unreal.TextureGroup.TEXTUREGROUP_CHARACTER
+    else:
+        group = unreal.TextureGroup.TEXTUREGROUP_WORLD_NORMAL_MAP if normal else unreal.TextureGroup.TEXTUREGROUP_WORLD
+    set_prop(asset, ("max_texture_size",), int(max_size), name, True)
+    set_prop(asset, ("lod_group",), group, name, True)
+    set_prop(asset, ("never_stream",), False, name, True)
+    try:
+        asset.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
+    except Exception:
+        pass
+    unreal.EditorAssetLibrary.save_loaded_asset(asset)
+
+
+def clamp_textures_in(folder, max_size, character, label):
+    lib = unreal.EditorAssetLibrary
+    if not lib.does_directory_exist(folder):
+        shout("Textures %s : dossier absent" % label)
+        return
+    count = 0
+    for asset_path in lib.list_assets(folder, True, False):
+        asset = lib.load_asset(asset_path)
+        if not isinstance(asset, unreal.Texture):
+            continue
+        try:
+            clamp_one_texture(asset, max_size, character)
+            count += 1
+        except Exception as exc:
+            shout("Textures %s : ECHEC %s (%s)" % (label, asset_path, exc))
+    shout("Textures %s : %d a %d, streaming oui" % (label, count, max_size))
+
+
+def clamp_imported_textures():
+    clamp_textures_in("/Game/Characters/Custom/Hero", 2048, True, "Hero")
+    clamp_textures_in("/Game/Characters/Custom/Guard", 1024, True, "Guard")
+    clamp_textures_in("/Game/Characters/Custom/Hostage", 1024, True, "Hostage")
+    clamp_textures_in("/Game/Fab", 1024, False, "Fab")
+
+
 def main():
     os.makedirs(CONTENT, exist_ok=True)
     copy_mannequin()
@@ -523,6 +869,7 @@ def main():
     import_models()
     import_fab()
     import_characters()
+    clamp_imported_textures()
     fix_normal_maps()
     try_material()
     unreal.EditorAssetLibrary.save_directory("/Game")

@@ -85,7 +85,7 @@ void AMNCharacter::UpdateCostume()
 	const FLinearColor Color = bDisguised
 		? FLinearColor(0.85f, 0.42f, 0.08f)
 		: FLinearColor(0.1f, 0.11f, 0.14f);
-	MNMannequin::Dress(GetMesh(), Color, TEXT("heros"), bDisguised ? EMNCostume::Plain : EMNCostume::Hero);
+	MNMannequin::Dress(GetMesh(), Color, TEXT("heros"), bDisguised ? EMNCostume::Guard : EMNCostume::Hero);
 }
 
 void AMNCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)

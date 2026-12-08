@@ -25,6 +25,7 @@ public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	void LoadClips();
+	bool HasDeath() const { return Death != nullptr; }
 
 	UPROPERTY()
 	FLinearColor BodyTint = FLinearColor(0.1f, 0.12f, 0.16f);
@@ -54,6 +55,8 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UAnimationAsset> Current;
+
+	bool bDeathHeld = false;
 };
 
 namespace MNMannequin
