@@ -15,5 +15,7 @@ Content/External/
 Content/Characters/
 Content/Materials/
 Content/Maps/
+__pycache__/
+*.pyc
 *.xcworkspace
 .idea/
