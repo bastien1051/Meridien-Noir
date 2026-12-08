@@ -1,0 +1,75 @@
+name: Export Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Télécharger Godot 4.7.2 et les modèles officiels
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "4.7.2"
+          $base = "https://github.com/godotengine/godot/releases/download/$ver-stable"
+          Invoke-WebRequest "$base/Godot_v$ver-stable_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath godot
+          Invoke-WebRequest "$base/Godot_v$ver-stable_export_templates.tpz" -OutFile templates.zip
+          Expand-Archive templates.zip -DestinationPath templates_zip
+          $dest = Join-Path $env:APPDATA "Godot\export_templates\$ver.stable"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item -Path "templates_zip\templates\*" -Destination $dest -Recurse -Force
+          Get-ChildItem $dest -Name | Select-Object -First 12
+
+      - name: Exporter le jeu Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $godot = Get-ChildItem -Recurse godot -Filter "*console*.exe" | Select-Object -First 1
+          if (-not $godot) { throw "Éditeur Godot introuvable" }
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          & $godot.FullName --headless --path . --import --quit
+          if ($LASTEXITCODE -ne 0) { throw "Import Godot échoué ($LASTEXITCODE)" }
+          & $godot.FullName --headless --path . --export-release "Windows Desktop" "build/Meridien-Noir.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Export échoué ($LASTEXITCODE)" }
+          if (-not (Test-Path "build/Meridien-Noir.exe")) { throw "Exécutable absent" }
+          Get-Item "build/Meridien-Noir.exe" | Format-List Name, Length
+
+      - name: Créer l'archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item "build\Meridien-Noir.exe" ".\Meridien-Noir.exe" -Force
+          $items = @("Meridien-Noir.exe", "LISEZMOI.txt")
+          if (Test-Path "build\Meridien-Noir.pck") {
+            Copy-Item "build\Meridien-Noir.pck" ".\Meridien-Noir.pck" -Force
+            $items += "Meridien-Noir.pck"
+          }
+          if (Test-Path "Meridien-Noir-Windows.zip") { Remove-Item "Meridien-Noir-Windows.zip" }
+          Compress-Archive -Path $items -DestinationPath "Meridien-Noir-Windows.zip"
+          Get-Item "Meridien-Noir-Windows.zip" | Format-List Name, Length
+
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: Méridien Noir 0.1.0 — Windows
+          make_latest: "true"
+          overwrite_files: true
+          files: Meridien-Noir-Windows.zip
+          body: |
+            Chapitre 1 jouable — Marseille, Vieux-Port.
+
+            Téléchargez `Meridien-Noir-Windows.zip`, décompressez-le, puis lancez `Meridien-Noir.exe`.
+            L'exécutable embarque les données du jeu. Windows 10 ou 11, 64 bits, Vulkan.
+
+            Éditions Bastien

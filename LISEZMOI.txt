@@ -1,0 +1,12 @@
+MÉRIDIEN NOIR
+Éditions Bastien
+
+1. Décompressez cette archive dans un dossier de votre choix.
+2. Lancez Meridien-Noir.exe.
+3. Au menu : Nouvelle partie, ou Entraînement pour apprendre les gestes.
+
+Windows 10 ou 11, 64 bits. Carte graphique compatible Vulkan.
+La première scène compile les shaders : comptez quelques secondes.
+
+Manette DualSense : branchez-la avant de lancer. Les glyphes sont ceux de la PlayStation.
+Si Windows la présente comme une manette Xbox, Croix = A, Rond = B, Carré = X, Triangle = Y, L1 = LB, R1 = RB, L2 = LT, R2 = RT.
