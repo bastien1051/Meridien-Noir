@@ -27,7 +27,7 @@ void AMNHostage::BeginPlay()
 
 void AMNHostage::TryLoadMesh()
 {
-	MNMannequin::Dress(GetMesh(), FLinearColor(0.45f, 0.4f, 0.34f), TEXT("otage"));
+	MNMannequin::Dress(GetMesh(), FLinearColor(0.78f, 0.74f, 0.66f), TEXT("otage"), EMNCostume::Hostage);
 }
 
 void AMNHostage::FreeHostage()

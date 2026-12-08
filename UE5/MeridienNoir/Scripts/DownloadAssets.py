@@ -1,15 +1,19 @@
-"""Télécharge des textures et un HDRI CC0. Python 3 standard, sans l'éditeur.
+"""Télécharge textures, HDRI et modèles CC0. Python 3 standard, sans l'éditeur.
 
 Usage (depuis UE5/MeridienNoir) :
   py -3 Scripts/DownloadAssets.py
 """
 
+import json
 import os
 import sys
 import urllib.request
+import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT = os.path.join(ROOT, "Content", "External")
+MODELS = os.path.join(OUT, "Models")
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 FILES = {
     "dikhololo_night_1k.hdr": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/dikhololo_night_1k.hdr",
@@ -22,33 +26,150 @@ FILES = {
     "Concrete034_1K-JPG.zip": "https://ambientcg.com/get?file=Concrete034_1K-JPG.zip",
 }
 
+# Quai : caisses, tonneaux, grillage, lampadaire, canot, gilet, barrière, lampe d'atelier.
+MODEL_IDS = [
+    "wooden_crate_01",
+    "old_military_crate",
+    "Barrel_01",
+    "modular_chainlink_fence",
+    "street_lamp_01",
+    "ship_pinnace",
+    "lifebuoy",
+    "concrete_road_barrier",
+    "hanging_industrial_lamp",
+]
+
+
+def fetch(url):
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "Accept": "*/*",
+            "Referer": "https://polyhaven.com/",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=180) as response:
+        return response.read()
+
+
+def save(url, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.isfile(dest) and os.path.getsize(dest) > 1000:
+        print("deja present", os.path.basename(dest))
+        return True
+    print("telechargement", os.path.basename(dest))
+    try:
+        data = fetch(url)
+        with open(dest, "wb") as handle:
+            handle.write(data)
+        print("  ", len(data), "octets")
+        return True
+    except Exception as exc:
+        print("  ECHEC", exc)
+        return False
+
+
+def extract_concrete(zip_path):
+    if not os.path.isfile(zip_path):
+        return
+    wanted = []
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            for info in archive.infolist():
+                base = os.path.basename(info.filename)
+                low = base.lower()
+                if not low.endswith((".jpg", ".jpeg", ".png")):
+                    continue
+                if "color" in low or "albedo" in low or "_diff" in low:
+                    name = "Concrete034_1K_Color.jpg"
+                elif "normal" in low:
+                    name = "Concrete034_1K_NormalGL.jpg"
+                elif "rough" in low:
+                    name = "Concrete034_1K_Roughness.jpg"
+                else:
+                    continue
+                dest = os.path.join(OUT, name)
+                with archive.open(info) as src, open(dest, "wb") as dst:
+                    dst.write(src.read())
+                wanted.append(name)
+    except Exception as exc:
+        print("  zip Concrete034 illisible", exc)
+        return
+    print("Concrete034 extrait :", ", ".join(wanted) or "rien")
+
+
+def walk_urls(node, found):
+    if isinstance(node, dict):
+        url = node.get("url")
+        if isinstance(url, str):
+            found.append(url)
+        for value in node.values():
+            walk_urls(value, found)
+    elif isinstance(node, list):
+        for value in node:
+            walk_urls(value, found)
+
+
+def download_model(asset_id):
+    folder = os.path.join(MODELS, asset_id)
+    os.makedirs(folder, exist_ok=True)
+    try:
+        meta = json.loads(fetch("https://api.polyhaven.com/files/" + asset_id))
+    except Exception as exc:
+        print("  API", asset_id, exc)
+        return False
+    urls = []
+    walk_urls(meta, urls)
+    fbx = None
+    for url in urls:
+        if "/fbx/1k/" in url and url.lower().endswith(".fbx"):
+            fbx = url
+            break
+    if not fbx:
+        print("  pas de FBX 1k pour", asset_id)
+        return False
+    fbx_path = os.path.join(folder, asset_id + ".fbx")
+    if not save(fbx, fbx_path):
+        return False
+    referenced = set()
+    try:
+        blob = open(fbx_path, "rb").read().decode("latin1", errors="ignore")
+        for token in blob.replace("\\", "/").split("\x00"):
+            if "textures/" in token and "." in token:
+                referenced.add(os.path.basename(token.split("textures/")[-1].split()[0]))
+    except Exception:
+        referenced = set()
+    tex_dir = os.path.join(folder, "textures")
+    got = 0
+    for url in urls:
+        if "/1k/" not in url:
+            continue
+        low = url.lower()
+        if not (low.endswith(".jpg") or low.endswith(".jpeg") or low.endswith(".exr")):
+            continue
+        name = os.path.basename(url.split("?")[0])
+        if referenced and name not in referenced:
+            continue
+        if save(url, os.path.join(tex_dir, name)):
+            got += 1
+    print("  textures", asset_id, got)
+    return True
+
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     ok = 0
     for name, url in FILES.items():
-        dest = os.path.join(OUT, name)
-        if os.path.isfile(dest) and os.path.getsize(dest) > 1000:
-            print("deja present", name)
+        if save(url, os.path.join(OUT, name)):
             ok += 1
-            continue
-        print("telechargement", name)
-        try:
-            request = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                    "Accept": "*/*",
-                    "Referer": "https://ambientcg.com/",
-                },
-            )
-            with urllib.request.urlopen(request, timeout=120) as response, open(dest, "wb") as handle:
-                handle.write(response.read())
-            print("  ", os.path.getsize(dest), "octets")
-            ok += 1
-        except Exception as exc:
-            print("  ECHEC", exc)
-    print("Termine :", ok, "/", len(FILES))
+    extract_concrete(os.path.join(OUT, "Concrete034_1K-JPG.zip"))
+    models_ok = 0
+    for asset_id in MODEL_IDS:
+        print("modele", asset_id)
+        if download_model(asset_id):
+            models_ok += 1
+    print("Termine :", ok, "/", len(FILES), "fichiers,", models_ok, "/", len(MODEL_IDS), "modeles")
     print("Licences : Poly Haven et ambientCG sont CC0.")
     print("Ensuite, dans l'editeur : Scripts/SetupContent.py")
     return 0 if ok else 1

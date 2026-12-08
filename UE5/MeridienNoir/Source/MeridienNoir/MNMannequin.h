@@ -36,9 +36,17 @@ private:
 	TObjectPtr<UAnimationAsset> Current;
 };
 
+enum class EMNCostume : uint8
+{
+	Plain,
+	Hero,
+	Guard,
+	Hostage
+};
+
 namespace MNMannequin
 {
-	void Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Tint, const TCHAR* Who);
+	void Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Tint, const TCHAR* Who, EMNCostume Costume = EMNCostume::Plain);
 	void ApplyTint(USkeletalMeshComponent* MeshComp, const FLinearColor& Tint);
 	void ApplyVision(UCameraComponent* Camera, bool bNightVision, bool bThermal, float UserBrightness);
 	bool HasBody(const USkeletalMeshComponent* MeshComp);

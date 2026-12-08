@@ -32,19 +32,21 @@ void AMNGuard::BeginPlay()
 
 void AMNGuard::ApplyLook()
 {
-	FLinearColor Color(0.07f, 0.085f, 0.12f);
+	FLinearColor Color(0.045f, 0.065f, 0.14f);
 	const TCHAR* Who = TEXT("garde");
+	EMNCostume Costume = EMNCostume::Guard;
 	if (bCivilian)
 	{
-		Color = FLinearColor(0.62f, 0.3f, 0.05f);
+		Color = FLinearColor(0.75f, 0.38f, 0.06f);
 		Who = TEXT("docker");
+		Costume = EMNCostume::Plain;
 	}
 	else if (bEnforcer)
 	{
-		Color = FLinearColor(0.16f, 0.045f, 0.05f);
+		Color = FLinearColor(0.12f, 0.04f, 0.05f);
 		Who = TEXT("controleur");
 	}
-	MNMannequin::Dress(GetMesh(), Color, Who);
+	MNMannequin::Dress(GetMesh(), Color, Who, Costume);
 }
 
 FString AMNGuard::StateLabel() const

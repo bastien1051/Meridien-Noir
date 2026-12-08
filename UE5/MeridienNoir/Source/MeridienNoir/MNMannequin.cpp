@@ -3,6 +3,8 @@
 #include "Animation/BlendSpace.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/Character.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -13,7 +15,7 @@ namespace
 	{
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			if (T* Asset = LoadObject<T>(nullptr, Paths[Index]))
+			if (T* Asset = LoadObject<T>(nullptr, Paths[Index], nullptr, LOAD_NoWarn))
 			{
 				return Asset;
 			}
@@ -24,10 +26,10 @@ namespace
 	USkeletalMesh* LoadBody()
 	{
 		static const TCHAR* Paths[] = {
-		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
 		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny"),
-		TEXT("/MoverTests/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
 		TEXT("/MoverTests/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny"),
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
+		TEXT("/MoverTests/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"),
 	};
 	return LoadFirst<USkeletalMesh>(Paths, UE_ARRAY_COUNT(Paths));
 	}
@@ -54,9 +56,7 @@ void UMNMannequinAnimInstance::LoadClips()
 		TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
 	};
 	static const TCHAR* BlendPaths[] = {
-		TEXT("/Game/Characters/Mannequins/Animations/BS_MM_WalkRun.BS_MM_WalkRun"),
 		TEXT("/Game/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
-		TEXT("/MoverTests/Characters/Mannequins/Animations/BS_MM_WalkRun.BS_MM_WalkRun"),
 		TEXT("/MoverTests/Characters/Mannequins/Animations/Manny/BS_MM_WalkRun.BS_MM_WalkRun"),
 	};
 	Idle = LoadFirst<UAnimationAsset>(IdlePaths, UE_ARRAY_COUNT(IdlePaths));
@@ -146,7 +146,61 @@ void MNMannequin::ApplyTint(USkeletalMeshComponent* MeshComp, const FLinearColor
 	}
 }
 
-void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Tint, const TCHAR* Who)
+namespace
+{
+	void ClearGear(USkeletalMeshComponent* MeshComp)
+	{
+		TArray<USceneComponent*> Kids;
+		MeshComp->GetChildrenComponents(false, Kids);
+		for (USceneComponent* Kid : Kids)
+		{
+			if (Kid && Kid->ComponentHasTag(TEXT("MNGear")))
+			{
+				Kid->DestroyComponent();
+			}
+		}
+	}
+
+	void AddGear(USkeletalMeshComponent* Body, const TCHAR* MeshPath, const FVector& Loc, const FRotator& Rot, const FVector& Scale, const FLinearColor& Color, const FLinearColor& Emissive)
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, MeshPath, nullptr, LOAD_NoWarn);
+		if (!Body || !Mesh || !Body->GetOwner())
+		{
+			return;
+		}
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Body->GetOwner());
+		Part->SetMobility(EComponentMobility::Movable);
+		Part->SetStaticMesh(Mesh);
+		const FName Socket = Body->DoesSocketExist(TEXT("head")) ? FName(TEXT("head")) : NAME_None;
+		Part->SetupAttachment(Body, Socket);
+		FVector Place = Loc;
+		if (Socket.IsNone())
+		{
+			Place.Z += 150.f;
+		}
+		Part->SetRelativeLocation(Place);
+		Part->SetRelativeRotation(Rot);
+		Part->SetRelativeScale3D(Scale);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->ComponentTags.Add(TEXT("MNGear"));
+		Part->RegisterComponent();
+		UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Surface.M_Surface"), nullptr, LOAD_NoWarn);
+		if (!Parent)
+		{
+			Parent = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"), nullptr, LOAD_NoWarn);
+		}
+		if (Parent)
+		{
+			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Parent, Part);
+			MID->SetVectorParameterValue(TEXT("BaseColor"), Color);
+			MID->SetVectorParameterValue(TEXT("Color"), Color);
+			MID->SetVectorParameterValue(TEXT("Emissive"), Emissive);
+			Part->SetMaterial(0, MID);
+		}
+	}
+}
+
+void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Tint, const TCHAR* Who, EMNCostume Costume)
 {
 	if (!MeshComp)
 	{
@@ -164,6 +218,21 @@ void MNMannequin::Dress(USkeletalMeshComponent* MeshComp, const FLinearColor& Ti
 		MeshComp->SetAnimInstanceClass(UMNMannequinAnimInstance::StaticClass());
 	}
 	ApplyTint(MeshComp, Tint);
+	ClearGear(MeshComp);
+	if (Costume == EMNCostume::Hero)
+	{
+		const FLinearColor Lens(0.05f, 0.35f, 0.12f);
+		const FLinearColor Glow(0.05f, 1.4f, 0.25f);
+		const FRotator Face(0.f, 90.f, 90.f);
+		const FVector Size(0.028f, 0.028f, 0.01f);
+		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), FVector(11.f, -3.2f, -6.f), Face, Size, Lens, Glow);
+		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), FVector(11.f, 0.f, -6.f), Face, Size, Lens, Glow);
+		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), FVector(11.f, 3.2f, -6.f), Face, Size, Lens, Glow);
+	}
+	else if (Costume == EMNCostume::Guard)
+	{
+		AddGear(MeshComp, TEXT("/Engine/BasicShapes/Cube.Cube"), FVector(1.f, 0.f, 4.f), FRotator::ZeroRotator, FVector(0.16f, 0.2f, 0.07f), FLinearColor(0.02f, 0.03f, 0.06f), FLinearColor::Black);
+	}
 	UE_LOG(LogMeridien, Display, TEXT("Personnage %s : mesh %s"), Who, Body ? *Body->GetPathName() : TEXT("ABSENT"));
 }
 

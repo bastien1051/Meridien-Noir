@@ -12,6 +12,7 @@ class AMNShootableLight;
 class AMNInteractPoint;
 class UMNSaveGame;
 class ACameraActor;
+class APointLight;
 
 UCLASS()
 class MERIDIENNOIR_API AMNLevelDirector : public AActor
@@ -28,6 +29,9 @@ public:
 
 	UPROPERTY()
 	TObjectPtr<ACameraActor> TitleCamera;
+
+	UPROPERTY()
+	TObjectPtr<APointLight> ShotKey;
 
 	UPROPERTY()
 	FString TrainingPrompt;
@@ -54,7 +58,10 @@ protected:
 	FVector StartLocation = FVector(0.f, -800.f, 120.f);
 	bool bDoorOpen = false;
 
-	AActor* SpawnMesh(const FVector& Loc, const FVector& Scale, const FRotator& Rot, UStaticMesh* Mesh, const FLinearColor& Color, bool bBlock);
+	AActor* SpawnMesh(const FVector& Loc, const FVector& Scale, const FRotator& Rot, UStaticMesh* Mesh, const FLinearColor& Color, bool bBlock, float Roughness = 0.8f, float Metallic = 0.f, float UVScale = 1.f, const TCHAR* Diffuse = nullptr, const TCHAR* Normal = nullptr, const TCHAR* Rough = nullptr);
+	void SpawnContainer(const FVector& Ground, float YawDeg, const FLinearColor& Tint, int32 Floors);
+	bool SpawnProp(const TCHAR* Id, const FVector& Loc, const FRotator& Rot, float ExtraScale = 1.f);
+	void SetShotKey(const FVector& Loc, float Intensity, const FLinearColor& Color);
 	AMNShootableLight* SpawnLamp(const FName& Id, const FVector& Loc, bool bShadow);
 	AMNGuard* SpawnGuard(const FName& Id, const FString& Name, const FVector& Loc, const TArray<FVector>& Path, bool bEnf, bool bCiv, bool bCode, bool bDummy);
 	AMNInteractPoint* SpawnPoint(EMNInteractKind Kind, const FName& Id, const FVector& Loc, const FText& Prompt);
@@ -62,7 +69,7 @@ protected:
 	void StripDefaultLighting();
 	void FrameCamera(const FVector& Eye, const FVector& Focus, float Fov);
 	AMNGuard* FindGuard(FName Id) const;
-	void ApplyColor(UPrimitiveComponent* Comp, const FLinearColor& Color);
+	void ApplyColor(UPrimitiveComponent* Comp, const FLinearColor& Color, float Roughness, float Metallic, float UVScale, const TCHAR* Diffuse, const TCHAR* Normal, const TCHAR* Rough);
 	UStaticMesh* CubeMesh();
 	UStaticMesh* CylinderMesh();
 	UStaticMesh* SphereMesh();

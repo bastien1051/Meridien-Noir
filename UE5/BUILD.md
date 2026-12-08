@@ -45,7 +45,7 @@ cd /d C:\src\Meridien-Noir\UE5\MeridienNoir
 py -3 Scripts\DownloadAssets.py
 ```
 
-Puis import des textures et duplication des mannequins depuis le plugin MoverTests (le dossier Templates n'existe pas dans cette install). Le `.uproject` active `MoverTests` le temps de cette copie. L'éditeur, Python du moteur :
+Puis import des textures, des modèles Poly Haven (FBX 1k) et duplication des mannequins. `M_Surface` est reconstruit : relancez ce script même s'il a déjà tourné. L'éditeur, Python du moteur :
 
 ```bat
 "C:\Users\basti\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "C:\src\Meridien-Noir\UE5\MeridienNoir\MeridienNoir.uproject" -ExecutePythonScript="C:\src\Meridien-Noir\UE5\MeridienNoir\Scripts\SetupContent.py" -stdout -unattended -nosplash

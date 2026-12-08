@@ -170,6 +170,10 @@ void AMNGameMode::StartMarseille()
 	{
 		PC->StartMission(Director ? Director->PlayerStart() : FVector(0, -900, 120));
 	}
+	if (Director)
+	{
+		Director->LogBuildStats(TEXT("Heros"));
+	}
 	WriteCheckpoint();
 }
 
@@ -181,6 +185,10 @@ void AMNGameMode::StartTraining()
 	if (AMNPlayerController* PC = Cast<AMNPlayerController>(UGameplayStatics::GetPlayerController(this, 0)))
 	{
 		PC->StartMission(Director ? Director->PlayerStart() : FVector(0, -200, 120));
+	}
+	if (Director)
+	{
+		Director->LogBuildStats(TEXT("Heros"));
 	}
 }
 
