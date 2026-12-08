@@ -183,44 +183,65 @@ void AMNLevelDirector::DressFacade(const FVector& Center, const FVector& Scale)
 	const FVector Along = bAlongY ? FVector(0.f, 1.f, 0.f) : FVector(1.f, 0.f, 0.f);
 	const FVector Out = bAlongY ? FVector(1.f, 0.f, 0.f) : FVector(0.f, 1.f, 0.f);
 	const float Bottom = Center.Z - Height * 0.5f;
+	const float Face = Thick * 0.5f;
 	const TCHAR* WallD = TEXT("Concrete034_1K_Color");
 	const TCHAR* WallN = TEXT("Concrete034_1K_NormalGL");
 	const TCHAR* WallR = TEXT("Concrete034_1K_Roughness");
-	const FLinearColor Stone(1.f, 0.97f, 0.93f);
-	const FLinearColor Plinth(0.62f, 0.58f, 0.52f);
+	const FLinearColor Stone(0.58f, 0.56f, 0.52f);
+	const FLinearColor Plinth(0.32f, 0.3f, 0.27f);
 
 	FVector PlinthScale = Scale;
-	PlinthScale.Z = 0.32f;
-	if (bAlongY) PlinthScale.X += 0.18f; else PlinthScale.Y += 0.18f;
-	SpawnMesh(FVector(Center.X, Center.Y, Bottom + 16.f), PlinthScale, FRotator::ZeroRotator, CubeMesh(), Plinth, false, 0.85f, 0.f, 200.f, WallD, WallN, WallR);
+	PlinthScale.Z = 0.55f;
+	if (bAlongY) PlinthScale.X += 0.5f; else PlinthScale.Y += 0.5f;
+	SpawnMesh(FVector(Center.X, Center.Y, Bottom + 28.f), PlinthScale, FRotator::ZeroRotator, CubeMesh(), Plinth, false, 0.9f, 0.f, 200.f, WallD, WallN, WallR);
 
 	FVector TrimScale = Scale;
-	TrimScale.Z = 0.14f;
-	if (bAlongY) TrimScale.X += 0.22f; else TrimScale.Y += 0.22f;
-	SpawnMesh(FVector(Center.X, Center.Y, Bottom + Height + 8.f), TrimScale, FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.7f, 0.f, 220.f, WallD, WallN, WallR);
+	TrimScale.Z = 0.32f;
+	if (bAlongY) TrimScale.X += 0.55f; else TrimScale.Y += 0.55f;
+	SpawnMesh(FVector(Center.X, Center.Y, Bottom + Height + 16.f), TrimScale, FRotator::ZeroRotator, CubeMesh(), Stone * 1.15f, false, 0.65f, 0.f, 220.f, WallD, WallN, WallR);
 
-	const int32 Windows = FMath::Clamp(FMath::FloorToInt(Length / 280.f), 1, 5);
+	const int32 Bays = FMath::Max(1, FMath::FloorToInt(Length / 450.f));
+	for (int32 Index = 0; Index <= Bays; ++Index)
+	{
+		const float AlongOffset = ((Index / static_cast<float>(Bays)) - 0.5f) * Length;
+		FVector Pier = Center + Along * AlongOffset + Out * (Face + 22.f);
+		Pier.Z = Center.Z;
+		const FVector PierScale = bAlongY ? FVector(0.5f, 0.42f, Scale.Z) : FVector(0.42f, 0.5f, Scale.Z);
+		SpawnMesh(Pier, PierScale, FRotator::ZeroRotator, CubeMesh(), Plinth, false, 0.88f, 0.f, 180.f, WallD, WallN, WallR);
+	}
+
+	const int32 Windows = FMath::Clamp(Bays, 1, 6);
 	for (int32 Index = 0; Index < Windows; ++Index)
 	{
-		const float AlongOffset = ((Index + 0.5f) / Windows - 0.5f) * Length * 0.82f;
-		FVector Pos = Center + Along * AlongOffset + Out * (Thick * 0.5f + 6.f);
-		Pos.Z = Bottom + Height * 0.62f;
-		const FVector WinScale = bAlongY ? FVector(0.06f, 1.15f, 1.35f) : FVector(1.15f, 0.06f, 1.35f);
-		AActor* Window = SpawnMesh(Pos, WinScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.04f, 0.035f, 0.03f), false, 0.25f, 0.f, 80.f, nullptr, nullptr, nullptr);
+		const float AlongOffset = ((Index + 0.5f) / Windows - 0.5f) * Length * 0.86f;
+		const FVector FacePoint = Center + Along * AlongOffset + Out * Face;
+		FVector Hole = FacePoint - Out * 12.f;
+		Hole.Z = Bottom + Height * 0.62f;
+		const FVector HoleScale = bAlongY ? FVector(0.28f, 1.05f, 1.45f) : FVector(1.05f, 0.28f, 1.45f);
+		AActor* Window = SpawnMesh(Hole, HoleScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.015f, 0.012f, 0.01f), false, 0.2f, 0.f, 60.f, nullptr, nullptr, nullptr);
 		if (AStaticMeshActor* SM = Cast<AStaticMeshActor>(Window))
 		{
 			if (UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(SM->GetStaticMeshComponent()->GetMaterial(0)))
 			{
-				MID->SetVectorParameterValue(TEXT("Emissive"), FLinearColor(0.45f, 0.22f, 0.08f));
+				MID->SetVectorParameterValue(TEXT("Emissive"), FLinearColor(0.55f, 0.26f, 0.08f));
 			}
 		}
+		const FVector FrameScaleH = bAlongY ? FVector(0.22f, 1.45f, 0.16f) : FVector(1.45f, 0.22f, 0.16f);
+		const FVector FrameScaleV = bAlongY ? FVector(0.22f, 0.16f, 1.7f) : FVector(0.16f, 0.22f, 1.7f);
+		const FVector FrameOut = Out * (Face + 18.f);
+		SpawnMesh(FacePoint + FrameOut + FVector(0.f, 0.f, 78.f), FrameScaleH, FRotator::ZeroRotator, CubeMesh(), Stone * 1.2f, false, 0.7f, 0.f, 120.f, WallD, WallN, WallR);
+		SpawnMesh(FacePoint + FrameOut + FVector(0.f, 0.f, -78.f), FrameScaleH, FRotator::ZeroRotator, CubeMesh(), Stone * 1.2f, false, 0.7f, 0.f, 120.f, WallD, WallN, WallR);
+		SpawnMesh(FacePoint + FrameOut + Along * 62.f, FrameScaleV, FRotator::ZeroRotator, CubeMesh(), Stone * 1.2f, false, 0.7f, 0.f, 120.f, WallD, WallN, WallR);
+		SpawnMesh(FacePoint + FrameOut - Along * 62.f, FrameScaleV, FRotator::ZeroRotator, CubeMesh(), Stone * 1.2f, false, 0.7f, 0.f, 120.f, WallD, WallN, WallR);
 	}
 
-	FVector Door = Center - Along * (Length * 0.22f) + Out * (Thick * 0.5f + 5.f);
-	Door.Z = Bottom + 115.f;
-	const FVector DoorScale = bAlongY ? FVector(0.08f, 1.25f, 2.2f) : FVector(1.25f, 0.08f, 2.2f);
-	SpawnMesh(Door, DoorScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.18f, 0.1f, 0.06f), false, 0.55f, 0.05f, 180.f,
+	FVector Door = Center - Along * (Length * 0.28f) + Out * (Face + 8.f);
+	Door.Z = Bottom + 130.f;
+	const FVector DoorScale = bAlongY ? FVector(0.28f, 1.4f, 2.5f) : FVector(1.4f, 0.28f, 2.5f);
+	SpawnMesh(Door, DoorScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.16f, 0.09f, 0.05f), false, 0.5f, 0.08f, 160.f,
 		TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+	const FVector Lintel = bAlongY ? FVector(0.24f, 1.7f, 0.18f) : FVector(1.7f, 0.24f, 0.18f);
+	SpawnMesh(Door + FVector(0.f, 0.f, 140.f) + Out * 6.f, Lintel, FRotator::ZeroRotator, CubeMesh(), Stone * 1.15f, false, 0.7f, 0.f, 140.f, WallD, WallN, WallR);
 }
 
 UStaticMesh* AMNLevelDirector::LoadPropMesh(const TCHAR* Id)
@@ -554,7 +575,7 @@ void AMNLevelDirector::BuildMarseille()
 	StartLocation = FVector(0.f, -900.f, 120.f);
 	SpawnSky();
 
-	const FLinearColor Concrete(1.f, 0.97f, 0.93f);
+	const FLinearColor Concrete(0.58f, 0.56f, 0.52f);
 	const FLinearColor Steel(0.85f, 0.8f, 0.72f);
 	const FLinearColor Red(0.92f, 0.78f, 0.68f);
 	const FLinearColor Blue(0.72f, 0.8f, 0.9f);
@@ -562,11 +583,22 @@ void AMNLevelDirector::BuildMarseille()
 	const TCHAR* WallD = TEXT("Concrete034_1K_Color");
 	const TCHAR* WallN = TEXT("Concrete034_1K_NormalGL");
 	const TCHAR* WallR = TEXT("Concrete034_1K_Roughness");
-	const TCHAR* QuayD = TEXT("concrete_floor_worn_001_diff_1k");
-	const TCHAR* QuayN = TEXT("concrete_floor_worn_001_nor_gl_1k");
-	const TCHAR* QuayR = TEXT("concrete_floor_worn_001_rough_1k");
+	const bool bAsphalt = LoadObject<UTexture2D>(nullptr, TEXT("/Game/External/asphalt_02_diff_1k.asphalt_02_diff_1k"), nullptr, LOAD_NoWarn) != nullptr;
+	const TCHAR* QuayD = bAsphalt ? TEXT("asphalt_02_diff_1k") : TEXT("concrete_floor_worn_001_diff_1k");
+	const TCHAR* QuayN = bAsphalt ? TEXT("asphalt_02_nor_gl_1k") : TEXT("concrete_floor_worn_001_nor_gl_1k");
+	const TCHAR* QuayR = bAsphalt ? TEXT("asphalt_02_rough_1k") : TEXT("concrete_floor_worn_001_rough_1k");
 
-	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.62f, 0.62f, 0.64f), true, 0.88f, 0.f, 350.f, QuayD, QuayN, QuayR);
+	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.55f, 0.55f, 0.56f), true, 0.82f, 0.f, 180.f, QuayD, QuayN, QuayR);
+	SpawnMesh(FVector(0.f, 5200.f, 22.f), FVector(88.f, 0.55f, 0.4f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(2100.f, 4300.f, 18.f), FVector(0.5f, 18.f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
+	const FVector Puddles[] = {
+		FVector(-400.f, 600.f, 4.f), FVector(900.f, 1400.f, 4.f), FVector(300.f, 2400.f, 4.f),
+		FVector(-1200.f, 1800.f, 4.f), FVector(1600.f, 2800.f, 4.f), FVector(400.f, 3600.f, 4.f)
+	};
+	for (const FVector& Puddle : Puddles)
+	{
+		SpawnMesh(Puddle, FVector(2.4f, 1.6f, 0.02f), FRotator(0.f, 15.f, 0.f), CubeMesh(), FLinearColor(0.02f, 0.025f, 0.03f), false, 0.04f, 0.02f, 120.f, QuayD, nullptr, nullptr);
+	}
 	SpawnMesh(FVector(0.f, 7200.f, -40.f), FVector(120.f, 40.f, 0.15f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.012f, 0.02f, 0.03f), false, 0.04f, 0.08f, 14.f, nullptr, nullptr, nullptr);
 
 	SpawnMesh(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
@@ -630,6 +662,10 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnMesh(FVector(-1200.f, 2300.f, 160.f), FVector(0.3f, 3.5f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(-1200.f, 3300.f, 160.f), FVector(0.3f, 2.2f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 220.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(-1800.f, 2950.f, 330.f), FVector(12.f, 9.f, 0.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.9f, 0.f, 250.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1800.f, 2500.f, 390.f), FVector(12.4f, 0.4f, 0.9f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.85f, false, 0.8f, 0.f, 200.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1800.f, 3400.f, 390.f), FVector(12.4f, 0.4f, 0.9f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.85f, false, 0.8f, 0.f, 200.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-2400.f, 2950.f, 390.f), FVector(0.4f, 9.4f, 0.9f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.85f, false, 0.8f, 0.f, 200.f, WallD, WallN, WallR);
+	SpawnMesh(FVector(-1200.f, 2950.f, 390.f), FVector(0.4f, 9.4f, 0.9f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.85f, false, 0.8f, 0.f, 200.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(-1900.f, 2200.f, 45.f), FVector(1.6f, 0.8f, 0.8f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.4f, 0.28f, 0.16f), true, 0.7f, 0.f, 2.f, nullptr, nullptr, nullptr);
 	APointLight* OfficeFill = GetWorld()->SpawnActor<APointLight>(FVector(-1800.f, 2900.f, 220.f), FRotator::ZeroRotator);
 	if (OfficeFill)
@@ -646,7 +682,7 @@ void AMNLevelDirector::BuildMarseille()
 		Spawned.Add(OfficeFill);
 	}
 
-	const FLinearColor Stone(0.55f, 0.52f, 0.46f);
+	const FLinearColor Stone(0.62f, 0.58f, 0.52f);
 	SpawnMesh(FVector(400.f, 7600.f, 40.f), FVector(36.f, 20.f, 0.8f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.7f, false, 0.9f, 0.f, 400.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(400.f, 8200.f, 140.f), FVector(22.f, 14.f, 1.6f), FRotator::ZeroRotator, CubeMesh(), Concrete * 0.75f, false, 0.9f, 0.f, 350.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(400.f, 8600.f, 380.f), FVector(7.f, 18.f, 3.6f), FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.75f, 0.f, 220.f, WallD, WallN, WallR);

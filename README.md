@@ -83,3 +83,18 @@ godot --headless --path . --export-release "Windows Desktop" build/Meridien-Noir
 ```
 
 Les licences des ressources tierces sont dans [CREDITS.md](CREDITS.md).
+
+## Personnages habillés (Unreal, Mixamo)
+
+Le projet Unreal charge ces FBX s'ils sont présents, sinon il garde le mannequin Manny. Déposez-les **avant** `SetupContent.py`. Les noms de fichiers sont exacts :
+
+```
+UE5/MeridienNoir/Content/External/Characters/Hero/Hero.fbx
+UE5/MeridienNoir/Content/External/Characters/Hero/Idle.fbx
+UE5/MeridienNoir/Content/External/Characters/Hero/Walk.fbx
+UE5/MeridienNoir/Content/External/Characters/Hero/Run.fbx
+UE5/MeridienNoir/Content/External/Characters/Hero/Crouch_Walk.fbx
+UE5/MeridienNoir/Content/External/Characters/Hero/Death.fbx
+```
+
+Même liste pour `Guard/` (`Guard.fbx`, `Idle.fbx`, `Walk.fbx`, `Run.fbx`, `Crouch_Walk.fbx`, `Death.fbx`) et pour `Hostage/` (`Hostage.fbx` et les cinq animations). Chaque FBX d'animation doit contenir le skin, pour que le squelette corresponde au mesh du même dossier. L'import écrit `/Game/Characters/Custom/Hero/Hero`, `.../Idle`, `.../Walk`, `.../Run`, `.../Crouch_Walk`, `.../Death` (et l'équivalent Guard / Hostage). `MNMannequin::Dress` prend ce mesh ; `UMNMannequinAnimInstance` prend ces clips. Sans fichier, Manny reste en place.

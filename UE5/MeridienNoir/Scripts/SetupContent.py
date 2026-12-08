@@ -62,6 +62,39 @@ def import_external():
     print("Import textures :", len(tasks))
 
 
+def import_characters():
+    """FBX Mixamo : Content/External/Characters/{Hero,Guard,Hostage}/Nom.fbx
+
+    Noms attendus : Hero.fbx ou Guard.fbx ou Hostage.fbx (mesh),
+    Idle.fbx, Walk.fbx, Run.fbx, Crouch_Walk.fbx, Death.fbx.
+    Pas de limite de 8 Mo : un perso skinné est plus lourd qu'un prop.
+    """
+    roles = ("Hero", "Guard", "Hostage")
+    tasks = []
+    for role in roles:
+        folder = os.path.join(CONTENT, "External", "Characters", role)
+        if not os.path.isdir(folder):
+            print("Personnages : dossier absent", folder)
+            continue
+        for name in sorted(os.listdir(folder)):
+            if not name.lower().endswith(".fbx"):
+                continue
+            task = unreal.AssetImportTask()
+            task.filename = os.path.join(folder, name)
+            task.destination_path = "/Game/Characters/Custom/" + role
+            task.destination_name = os.path.splitext(name)[0]
+            task.automated = True
+            task.save = True
+            task.replace_existing = True
+            tasks.append(task)
+            print("Personnage", role, name)
+    if not tasks:
+        print("Aucun FBX dans Content/External/Characters/{Hero,Guard,Hostage}")
+        return
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
+    print("Import personnages :", len(tasks))
+
+
 def import_models():
     root = os.path.join(CONTENT, "External", "Models")
     if not os.path.isdir(root):
@@ -151,6 +184,10 @@ def try_material():
             sample = mel.create_material_expression(mat, unreal.MaterialExpressionWorldAlignedTexture, x + 400, y)
             if normal:
                 sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+            try:
+                sample.set_editor_property("texture_size", 200.0)
+            except Exception:
+                pass
             mel.connect_material_expressions(obj, "", sample, "TextureObject")
             mel.connect_material_expressions(tile, "", sample, "TextureSize")
             return sample
@@ -165,7 +202,7 @@ def try_material():
 
         normal_sample = world_tex("NormalTex", -1500, 280, True)
         vertex_n = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -900, 480)
-        use_normal = scalar("UseNormal", 0.0, -900, 640)
+        use_normal = scalar("UseNormal", 1.0, -900, 640)
         normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -400, 360)
         mel.connect_material_expressions(vertex_n, "", normal_blend, "A")
         mel.connect_material_expressions(normal_sample, "RGB", normal_blend, "B")
@@ -198,6 +235,7 @@ def main():
     copy_mannequin()
     import_external()
     import_models()
+    import_characters()
     fix_normal_maps()
     try_material()
     unreal.EditorAssetLibrary.save_directory("/Game")

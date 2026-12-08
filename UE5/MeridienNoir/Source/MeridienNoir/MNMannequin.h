@@ -24,6 +24,7 @@ class MERIDIENNOIR_API UMNMannequinAnimInstance : public UAnimSingleNodeInstance
 public:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	void LoadClips();
 
 	UPROPERTY()
 	FLinearColor BodyTint = FLinearColor(0.1f, 0.12f, 0.16f);
@@ -33,8 +34,6 @@ public:
 	int32 TintFrames = 0;
 
 private:
-	void LoadClips();
-
 	UPROPERTY()
 	TObjectPtr<UAnimationAsset> Idle;
 
@@ -43,6 +42,12 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UAnimationAsset> Run;
+
+	UPROPERTY()
+	TObjectPtr<UAnimationAsset> CrouchWalk;
+
+	UPROPERTY()
+	TObjectPtr<UAnimationAsset> Death;
 
 	UPROPERTY()
 	TObjectPtr<UBlendSpace> WalkRun;

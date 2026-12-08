@@ -103,6 +103,21 @@ Après une compile éditeur réussie :
 
 Le jeu cuit `/Engine/Maps/Entry` (voir `Config/DefaultGame.ini`). Le niveau est engendré en C++ : pas de carte métier à cuire.
 
+## Personnages Mixamo
+
+Dossiers et noms de fichiers exacts, sous `UE5/MeridienNoir/` :
+
+```
+Content/External/Characters/Hero/Hero.fbx
+Content/External/Characters/Hero/Idle.fbx
+Content/External/Characters/Hero/Walk.fbx
+Content/External/Characters/Hero/Run.fbx
+Content/External/Characters/Hero/Crouch_Walk.fbx
+Content/External/Characters/Hero/Death.fbx
+```
+
+`Guard/Guard.fbx` et `Hostage/Hostage.fbx` avec les mêmes cinq animations (`Idle`, `Walk`, `Run`, `Crouch_Walk`, `Death`). `SetupContent.py` les importe vers `/Game/Characters/Custom/<Rôle>/<Nom>`. Le C++ les préfère au mannequin Manny. Ces FBX ne sont pas soumis à la limite de 8 Mo des props.
+
 ## Personnages et MetaHumans
 
 Sans `SetupContent.py`, le code cherche encore `/MoverTests/Characters/Mannequins` (plugin actif). Après la duplication, les chemins sont :
