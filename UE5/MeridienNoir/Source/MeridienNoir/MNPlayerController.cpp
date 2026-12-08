@@ -269,7 +269,7 @@ void AMNPlayerController::ShowRating(const FString& Rank, const FString& Line)
 	}
 }
 
-void AMNPlayerController::StartMission(const FVector& SpawnLocation)
+void AMNPlayerController::StartMission(const FVector& InSpawnLocation)
 {
 	HideMenus();
 	SetPause(false);
@@ -278,7 +278,7 @@ void AMNPlayerController::StartMission(const FVector& SpawnLocation)
 	{
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-		PawnChar = GetWorld()->SpawnActor<AMNCharacter>(SpawnLocation, FRotator(0.f, 90.f, 0.f), Params);
+		PawnChar = GetWorld()->SpawnActor<AMNCharacter>(InSpawnLocation, FRotator(0.f, 90.f, 0.f), Params);
 		if (PawnChar)
 		{
 			Possess(PawnChar);
@@ -286,7 +286,7 @@ void AMNPlayerController::StartMission(const FVector& SpawnLocation)
 	}
 	else
 	{
-		PawnChar->SetActorLocation(SpawnLocation);
+		PawnChar->SetActorLocation(InSpawnLocation);
 		PawnChar->bAlive = true;
 		PawnChar->Health = 100.f;
 	}

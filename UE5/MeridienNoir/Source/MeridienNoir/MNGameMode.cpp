@@ -7,6 +7,7 @@
 #include "MNPlayerController.h"
 #include "MNHUD.h"
 #include "MNSaveGame.h"
+#include "Camera/CameraActor.h"
 #include "HAL/FileManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
@@ -188,7 +189,7 @@ void AMNGameMode::ReturnToTitle()
 	{
 		if (Director && Director->TitleCamera)
 		{
-			PC->SetViewTarget(Director->TitleCamera);
+			PC->SetViewTarget(Director->TitleCamera.Get());
 		}
 		PC->ShowMainMenu();
 	}

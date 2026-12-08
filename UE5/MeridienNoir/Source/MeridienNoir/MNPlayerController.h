@@ -23,7 +23,7 @@ public:
 	void ShowPause();
 	void ShowRating(const FString& Rank, const FString& Line);
 	void HideMenus();
-	void StartMission(const FVector& SpawnLocation);
+	void StartMission(const FVector& InSpawnLocation);
 	bool IsMenuOpen() const { return bMenuOpen; }
 
 private:

@@ -7,6 +7,7 @@
 #include "MNSaveGame.h"
 #include "MNShootableLight.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PointLightComponent.h"
@@ -302,9 +303,12 @@ void AMNLevelDirector::BuildMarseille()
 	APointLight* Church = GetWorld()->SpawnActor<APointLight>(FVector(400.f, 9100.f, 1500.f), FRotator::ZeroRotator);
 	if (Church)
 	{
-		Church->GetLightComponent()->SetIntensity(12000.f);
-		Church->GetLightComponent()->SetAttenuationRadius(2500.f);
-		Church->GetLightComponent()->SetLightColor(FLinearColor(1.f, 0.82f, 0.55f));
+		if (UPointLightComponent* ChurchLight = Cast<UPointLightComponent>(Church->GetLightComponent()))
+		{
+			ChurchLight->SetIntensity(12000.f);
+			ChurchLight->SetAttenuationRadius(2500.f);
+			ChurchLight->SetLightColor(FLinearColor(1.f, 0.82f, 0.55f));
+		}
 		Spawned.Add(Church);
 	}
 
@@ -567,7 +571,7 @@ void AMNLevelDirector::PrepareShot(FName ShotName)
 	{
 		if (ShotName == TEXT("Title") && TitleCamera)
 		{
-			PC->SetViewTarget(TitleCamera);
+			PC->SetViewTarget(TitleCamera.Get());
 			return;
 		}
 		if (APawn* Pawn = PC->GetPawn())
@@ -588,7 +592,7 @@ void AMNLevelDirector::PrepareShot(FName ShotName)
 			TitleCamera->SetActorRotation(FRotator(-8.f, 80.f, 0.f));
 			if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 			{
-				PC->SetViewTarget(TitleCamera);
+				PC->SetViewTarget(TitleCamera.Get());
 			}
 		}
 	}

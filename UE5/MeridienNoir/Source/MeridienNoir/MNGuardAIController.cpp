@@ -1,4 +1,5 @@
 #include "MNGuardAIController.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "MNCharacter.h"
 #include "MNGameInstance.h"
@@ -110,8 +111,8 @@ void AMNGuardAIController::Tick(float DeltaSeconds)
 	{
 		const float Dist = FVector::Dist(Guard->GetActorLocation(), Player->GetActorLocation());
 		const float Exposure = Player->GetExposure();
-		const bool bHidden = Exposure < 0.12f && Dist > 450.f && !Player->bSprinting;
-		if (!bHidden)
+		const bool bOutOfSight = Exposure < 0.12f && Dist > 450.f && !Player->bSprinting;
+		if (!bOutOfSight)
 		{
 			if (Player->bDisguised && !Guard->bEnforcer)
 			{

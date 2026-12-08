@@ -2,6 +2,8 @@
 #include "MNGuardAIController.h"
 #include "MNCharacter.h"
 #include "MNGameMode.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/DamageEvents.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 

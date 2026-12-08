@@ -1,6 +1,7 @@
 #include "MNHostage.h"
 #include "MNCharacter.h"
 #include "MNGameMode.h"
+#include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 
