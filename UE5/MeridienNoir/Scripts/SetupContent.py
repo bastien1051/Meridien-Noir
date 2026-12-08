@@ -152,6 +152,197 @@ def import_models():
     print("Import modeles :", len(tasks))
 
 
+def shout(message):
+    unreal.log(message)
+    unreal.log_warning(message)
+
+
+FAB_FOLDERS = (
+    "freight_shipping_container_rusted_gltf",
+    "chain_link_fence_gltf",
+    "dirty_leaking_concrete_wall_gltf",
+    "door_pack_free_gltf",
+    "entrance_to_abandoned_machine_factory_swiderski_gltf",
+    "wall_ceiling_floor_module_laid_out",
+)
+
+# Cible en centimetres. Le jeu reapplique le meme facteur depuis les bornes du mesh.
+FAB_SCALE = {
+    "freight_shipping_container_rusted_gltf": ("longueur", 606.0, False),
+    "chain_link_fence_gltf": ("hauteur", 220.0, True),
+    "dirty_leaking_concrete_wall_gltf": ("hauteur", 300.0, True),
+    "door_pack_free_gltf": ("hauteur", 210.0, True),
+    "entrance_to_abandoned_machine_factory_swiderski_gltf": ("largeur", 1000.0, False),
+}
+
+
+def fab_static_meshes(dest):
+    lib = unreal.EditorAssetLibrary
+    if not lib.does_directory_exist(dest):
+        return []
+    meshes = []
+    for asset_path in lib.list_assets(dest, True, False):
+        asset = lib.load_asset(asset_path)
+        if isinstance(asset, unreal.StaticMesh):
+            meshes.append(asset)
+    return meshes
+
+
+def fab_complex_collision(mesh):
+    try:
+        body = mesh.get_editor_property("body_setup")
+        if body:
+            body.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+    except Exception as exc:
+        shout("Fab collision %s : %s" % (mesh.get_name(), exc))
+
+
+def fab_bounds_cm(meshes):
+    lo = [1.0e12, 1.0e12, 1.0e12]
+    hi = [-1.0e12, -1.0e12, -1.0e12]
+    for mesh in meshes:
+        bounds = mesh.get_bounds()
+        origin = bounds.origin
+        extent = bounds.box_extent
+        coords = (origin.x, origin.y, origin.z)
+        half = (extent.x, extent.y, extent.z)
+        for axis in range(3):
+            lo[axis] = min(lo[axis], coords[axis] - half[axis])
+            hi[axis] = max(hi[axis], coords[axis] + half[axis])
+    return (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+
+
+def fab_choose_meshes(meshes):
+    """Un pack de variantes (portes cote a cote) ne garde que la plus grande. Une facade en morceaux les garde tous."""
+    if len(meshes) < 2:
+        return meshes
+
+    def score(mesh):
+        extent = mesh.get_bounds().box_extent
+        return extent.x * extent.x + extent.y * extent.y + extent.z * extent.z
+
+    ranked = sorted(meshes, key=score, reverse=True)
+    if score(ranked[1]) <= score(ranked[0]) * 0.45:
+        return meshes
+    origin_a = ranked[0].get_bounds().origin
+    origin_b = ranked[1].get_bounds().origin
+    spread = ((origin_a.x - origin_b.x) ** 2 + (origin_a.y - origin_b.y) ** 2 + (origin_a.z - origin_b.z) ** 2) ** 0.5
+    union = fab_bounds_cm(meshes)
+    if spread > max(union) * 0.25:
+        return [ranked[0]]
+    return meshes
+
+
+def log_fab_scale(name, meshes):
+    spec = FAB_SCALE.get(name)
+    if not spec or not meshes:
+        return
+    label, target, by_height = spec
+    size = fab_bounds_cm(fab_choose_meshes(meshes))
+    axis = size[2] if by_height else max(size[0], size[1])
+    if axis <= 0.001:
+        shout("Fab scale %s : bornes vides" % name)
+        return
+    factor = target / axis
+    shout(
+        "Fab scale %s : bornes %.1f x %.1f x %.1f cm, facteur %.4f vers %.0f cm (%s)."
+        % (name, size[0], size[1], size[2], factor, target, label)
+    )
+
+
+def fab_source_files(folder):
+    scene = os.path.join(folder, "scene.gltf")
+    if os.path.isfile(scene):
+        return [scene]
+    found = []
+    if not os.path.isdir(folder):
+        return found
+    for name in sorted(os.listdir(folder)):
+        if name.lower().endswith((".gltf", ".glb", ".fbx")):
+            found.append(os.path.join(folder, name))
+    return found
+
+
+def make_fab_task(filename, destination, with_pipeline):
+    task = unreal.AssetImportTask()
+    task.filename = filename
+    task.destination_path = destination
+    task.automated = True
+    task.save = True
+    task.replace_existing = False
+    if not with_pipeline:
+        return task
+    pipeline = unreal.InterchangeGenericAssetsPipeline()
+    mesh_pipe = pipeline.get_editor_property("mesh_pipeline")
+    mesh_pipe.set_editor_property("b_import_static_meshes", True)
+    common = mesh_pipe.get_editor_property("common_meshes_properties")
+    common.set_editor_property("force_all_mesh_as_type", unreal.InterchangeForceMeshType.IFMT_STATIC_MESH)
+    material = pipeline.get_editor_property("material_pipeline")
+    for prop in ("b_import_materials", "import_materials"):
+        try:
+            material.set_editor_property(prop, True)
+        except Exception:
+            pass
+    task.options = pipeline
+    return task
+
+
+def import_one_fab(name):
+    folder = os.path.join(CONTENT, "External", "Fab", name)
+    dest = "/Game/Fab/" + name
+    existing = fab_static_meshes(dest)
+    if existing:
+        for mesh in existing:
+            fab_complex_collision(mesh)
+        shout("Fab import %s : %d meshes" % (name, len(existing)))
+        log_fab_scale(name, existing)
+        return
+    if not os.path.isdir(folder):
+        shout("Fab import %s : ECHEC dossier absent" % name)
+        return
+    sources = fab_source_files(folder)
+    if not sources:
+        shout("Fab import %s : ignore (pas de gltf ni fbx)" % name)
+        return
+    meshes = []
+    for with_pipeline in (True, False):
+        tasks = []
+        try:
+            tasks = [make_fab_task(path, dest, with_pipeline) for path in sources]
+            unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
+        except Exception as exc:
+            shout("Fab import %s : ECHEC %s" % (name, exc))
+            if with_pipeline:
+                continue
+            return
+        meshes = fab_static_meshes(dest)
+        if not meshes:
+            for task in tasks:
+                for imported in list(task.imported_object_paths):
+                    asset = unreal.EditorAssetLibrary.load_asset(str(imported))
+                    if isinstance(asset, unreal.StaticMesh):
+                        meshes.append(asset)
+        if meshes or not with_pipeline:
+            break
+        shout("Fab import %s : pipeline Interchange sans mesh, nouvel essai sans options." % name)
+    if not meshes:
+        shout("Fab import %s : ECHEC aucun static mesh" % name)
+        return
+    for mesh in meshes:
+        fab_complex_collision(mesh)
+    shout("Fab import %s : %d meshes" % (name, len(meshes)))
+    log_fab_scale(name, meshes)
+
+
+def import_fab():
+    for name in FAB_FOLDERS:
+        try:
+            import_one_fab(name)
+        except Exception as exc:
+            shout("Fab import %s : ECHEC %s" % (name, exc))
+
+
 def fix_normal_maps():
     lib = unreal.EditorAssetLibrary
     if not lib.does_directory_exist("/Game/External"):
@@ -330,6 +521,7 @@ def main():
     copy_mannequin()
     import_external()
     import_models()
+    import_fab()
     import_characters()
     fix_normal_maps()
     try_material()

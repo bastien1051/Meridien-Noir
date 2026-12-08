@@ -12,6 +12,7 @@ Build/
 *.VC.db
 *.VC.opendb
 Content/External/
+Content/External/Fab/
 Content/Characters/
 Content/Materials/
 Content/Maps/

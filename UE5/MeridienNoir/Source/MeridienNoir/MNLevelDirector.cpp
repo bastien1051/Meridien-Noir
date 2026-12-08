@@ -30,6 +30,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextureCube.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -160,8 +161,227 @@ AActor* AMNLevelDirector::SpawnMesh(const FVector& Loc, const FVector& Scale, co
 	return Actor;
 }
 
+struct FMNFabFit
+{
+	TArray<UStaticMesh*> Meshes;
+	FBox Bounds = FBox(ForceInit);
+	float Scale = 1.f;
+	FVector ExtentCm = FVector::ZeroVector;
+	bool bByHeight = false;
+	bool bValid = false;
+};
+
+static float FabYaw(const FVector& ExtentCm, const FVector& WorldDir)
+{
+	const FVector LongAxis = (ExtentCm.X >= ExtentCm.Y) ? FVector(1.f, 0.f, 0.f) : FVector(0.f, 1.f, 0.f);
+	const FVector Desired = WorldDir.GetSafeNormal2D();
+	if (Desired.IsNearlyZero())
+	{
+		return 0.f;
+	}
+	return Desired.Rotation().Yaw - LongAxis.Rotation().Yaw;
+}
+
+bool AMNLevelDirector::LoadFab(const TCHAR* Folder, float TargetCm, bool bByHeight, FMNFabFit& Out)
+{
+	Out = FMNFabFit();
+	Out.bByHeight = bByHeight;
+	const FString Path = FString::Printf(TEXT("/Game/Fab/%s"), Folder);
+	FAssetRegistryModule& Assets = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+	TArray<FString> Scan;
+	Scan.Add(Path);
+	Assets.Get().ScanPathsSynchronous(Scan, true);
+	TArray<FAssetData> Found;
+	Assets.Get().GetAssetsByPath(*Path, Found, true);
+	TArray<UStaticMesh*> All;
+	for (const FAssetData& Data : Found)
+	{
+		if (UStaticMesh* Mesh = Cast<UStaticMesh>(Data.GetAsset()))
+		{
+			All.Add(Mesh);
+		}
+	}
+	static TSet<FString> Logged;
+	if (All.Num() == 0)
+	{
+		if (!Logged.Contains(Path))
+		{
+			Logged.Add(Path);
+			UE_LOG(LogMeridien, Warning, TEXT("Fab %s ABSENT."), Folder);
+		}
+		return false;
+	}
+
+	UStaticMesh* Largest = nullptr;
+	UStaticMesh* Second = nullptr;
+	float LargestScore = -1.f;
+	float SecondScore = -1.f;
+	for (UStaticMesh* Mesh : All)
+	{
+		const float Score = Mesh->GetBoundingBox().GetSize().SizeSquared();
+		if (Score > LargestScore)
+		{
+			Second = Largest;
+			SecondScore = LargestScore;
+			Largest = Mesh;
+			LargestScore = Score;
+		}
+		else if (Score > SecondScore)
+		{
+			Second = Mesh;
+			SecondScore = Score;
+		}
+	}
+
+	bool bCatalog = false;
+	if (Largest && Second && LargestScore > 0.f)
+	{
+		FBox Union(ForceInit);
+		for (UStaticMesh* Mesh : All)
+		{
+			Union += Mesh->GetBoundingBox();
+		}
+		const float Spread = FVector::Dist(Largest->GetBoundingBox().GetCenter(), Second->GetBoundingBox().GetCenter());
+		if (SecondScore > LargestScore * 0.45f && Spread > Union.GetSize().GetMax() * 0.25f)
+		{
+			bCatalog = true;
+		}
+	}
+
+	if (bCatalog)
+	{
+		Out.Meshes.Add(Largest);
+	}
+	else
+	{
+		Out.Meshes = All;
+	}
+	for (UStaticMesh* Mesh : Out.Meshes)
+	{
+		Out.Bounds += Mesh->GetBoundingBox();
+	}
+	const FVector Size = Out.Bounds.GetSize();
+	const float Axis = bByHeight ? Size.Z : FMath::Max(Size.X, Size.Y);
+	if (Axis < KINDA_SMALL_NUMBER)
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Fab %s : bornes vides."), Folder);
+		Out.Meshes.Reset();
+		return false;
+	}
+	Out.Scale = TargetCm / Axis;
+	Out.ExtentCm = Size * Out.Scale;
+	Out.bValid = true;
+	if (!Logged.Contains(Path))
+	{
+		Logged.Add(Path);
+		UE_LOG(LogMeridien, Display, TEXT("Fab %s : %d meshes, axe %.1f cm, echelle %.4f."), Folder, Out.Meshes.Num(), Axis, Out.Scale);
+	}
+	return true;
+}
+
+AActor* AMNLevelDirector::SpawnFab(const FMNFabFit& Fit, const FVector& GroundCenter, const FRotator& Rot, bool bBlock)
+{
+	if (!Fit.bValid || Fit.Meshes.Num() == 0 || !GetWorld())
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* Actor = GetWorld()->SpawnActor<AActor>(FVector::ZeroVector, Rot, Params);
+	if (!Actor)
+	{
+		return nullptr;
+	}
+	USceneComponent* Root = NewObject<USceneComponent>(Actor, TEXT("FabRoot"));
+	Root->SetMobility(EComponentMobility::Movable);
+	Actor->SetRootComponent(Root);
+	Root->RegisterComponent();
+
+	const FVector LocalAnchor(Fit.Bounds.GetCenter().X, Fit.Bounds.GetCenter().Y, Fit.Bounds.Min.Z);
+	FVector Origin = GroundCenter - Rot.RotateVector(LocalAnchor * Fit.Scale);
+	Origin.Z = GroundCenter.Z - Fit.Bounds.Min.Z * Fit.Scale;
+	Actor->SetActorLocation(Origin);
+	Actor->SetActorRotation(Rot);
+	Actor->SetActorScale3D(FVector(Fit.Scale));
+
+	for (UStaticMesh* Mesh : Fit.Meshes)
+	{
+		if (!Mesh)
+		{
+			continue;
+		}
+		UStaticMeshComponent* SMC = NewObject<UStaticMeshComponent>(Actor);
+		SMC->SetMobility(EComponentMobility::Movable);
+		if (UBodySetup* Body = Mesh->GetBodySetup())
+		{
+			Body->CollisionTraceFlag = CTF_UseComplexAsSimple;
+		}
+		SMC->SetStaticMesh(Mesh);
+		SMC->SetupAttachment(Root);
+		if (bBlock)
+		{
+			SMC->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			SMC->SetCollisionObjectType(ECC_WorldStatic);
+			SMC->SetCollisionResponseToAllChannels(ECR_Block);
+		}
+		else
+		{
+			SMC->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		SMC->RegisterComponent();
+	}
+	Spawned.Add(Actor);
+	return Actor;
+}
+
+int32 AMNLevelDirector::TileFab(const FMNFabFit& Fit, const FVector& From, const FVector& To, const TCHAR* Label)
+{
+	if (!Fit.bValid)
+	{
+		return 0;
+	}
+	const float Length = FVector::Dist2D(From, To);
+	const float Tile = FMath::Max(FMath::Max(Fit.ExtentCm.X, Fit.ExtentCm.Y), 50.f);
+	if (Length < 10.f)
+	{
+		return 0;
+	}
+	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length / Tile));
+	const FVector Dir = (To - From).GetSafeNormal2D();
+	const float Yaw = FabYaw(Fit.ExtentCm, Dir);
+	const float Step = Length / Count;
+	int32 Placed = 0;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const FVector Pos = From + Dir * (Step * (Index + 0.5f));
+		if (SpawnFab(Fit, FVector(Pos.X, Pos.Y, From.Z), FRotator(0.f, Yaw, 0.f), true))
+		{
+			++Placed;
+		}
+	}
+	if (Label)
+	{
+		UE_LOG(LogMeridien, Display, TEXT("Fab %s : %d segments."), Label, Placed);
+	}
+	return Placed;
+}
+
 void AMNLevelDirector::SpawnContainer(const FVector& Ground, float YawDeg, const FLinearColor& Tint, int32 Floors)
 {
+	FMNFabFit Fit;
+	if (LoadFab(TEXT("freight_shipping_container_rusted_gltf"), 606.f, false, Fit))
+	{
+		const int32 Hash = FMath::Abs(FMath::RoundToInt(Ground.X) * 13 + FMath::RoundToInt(Ground.Y) * 7);
+		const int32 Stack = 1 + (Hash % 2);
+		const float Yaw = (Hash & 2) ? 180.f : 0.f;
+		for (int32 Floor = 0; Floor < Stack; ++Floor)
+		{
+			SpawnFab(Fit, Ground + FVector(0.f, 0.f, Floor * Fit.ExtentCm.Z), FRotator(0.f, Yaw, 0.f), true);
+		}
+		UE_LOG(LogMeridien, Display, TEXT("Fab conteneur : pile %d, yaw %.0f."), Stack, Yaw);
+		return;
+	}
+	UE_LOG(LogMeridien, Warning, TEXT("Fab conteneur ABSENT, cubes."));
 	const float Length = 12.2f;
 	const float Width = 2.44f;
 	const float Height = 2.59f;
@@ -175,6 +395,48 @@ void AMNLevelDirector::SpawnContainer(const FVector& Ground, float YawDeg, const
 		const FVector Door = Loc + Forward * (Length * 50.f - 6.f);
 		SpawnMesh(Door, FVector(0.08f, Width * 0.9f, Height * 0.86f), Yaw, CubeMesh(), Tint * 0.45f, false, 0.55f, 0.35f, 200.f,
 			TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+	}
+}
+
+void AMNLevelDirector::SpawnFacadeDoors(const FVector& Center, const FVector& Scale)
+{
+	const bool bAlongY = Scale.Y >= Scale.X;
+	const float Length = (bAlongY ? Scale.Y : Scale.X) * 100.f;
+	const float Thick = (bAlongY ? Scale.X : Scale.Y) * 100.f;
+	const float Height = Scale.Z * 100.f;
+	const FVector Along = bAlongY ? FVector(0.f, 1.f, 0.f) : FVector(1.f, 0.f, 0.f);
+	const FVector Out = bAlongY ? FVector(1.f, 0.f, 0.f) : FVector(0.f, 1.f, 0.f);
+	const float Bottom = Center.Z - Height * 0.5f;
+	const float Face = Thick * 0.5f;
+	FMNFabFit Door;
+	const bool bDoor = LoadFab(TEXT("door_pack_free_gltf"), 210.f, true, Door);
+	int32 Placed = 0;
+	for (float Sign : {1.f, -1.f})
+	{
+		const FVector Side = Out * Sign;
+		FVector At = Center - Along * (Length * 0.22f) + Side * (Face + 12.f);
+		At.Z = Bottom;
+		if (bDoor && SpawnFab(Door, At, FRotator(0.f, FabYaw(Door.ExtentCm, Along), 0.f), true))
+		{
+			++Placed;
+			continue;
+		}
+		At.Z = Bottom + 140.f;
+		const FVector DoorScale = bAlongY ? FVector(0.45f, 1.6f, 2.7f) : FVector(1.6f, 0.45f, 2.7f);
+		SpawnMesh(At, DoorScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.1f, 0.06f, 0.035f), false, 0.45f, 0.1f, 140.f,
+			TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+		const FVector Lintel = bAlongY ? FVector(0.4f, 2.1f, 0.28f) : FVector(2.1f, 0.4f, 0.28f);
+		const FLinearColor Stone(0.42f, 0.4f, 0.36f);
+		SpawnMesh(At + FVector(0.f, 0.f, 155.f) + Side * 10.f, Lintel, FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.65f, 0.f, 160.f,
+			TEXT("Concrete034_1K_Color"), TEXT("Concrete034_1K_NormalGL"), TEXT("Concrete034_1K_Roughness"));
+	}
+	if (Placed > 0)
+	{
+		UE_LOG(LogMeridien, Display, TEXT("Fab porte : %d."), Placed);
+	}
+	else
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Fab porte ABSENTE, cube."));
 	}
 }
 
@@ -250,15 +512,9 @@ void AMNLevelDirector::DressFacade(const FVector& Center, const FVector& Scale)
 			SpawnMesh(FramePos - Along * 72.f, FrameV, FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.7f, 0.f, 140.f, WallD, WallN, WallR);
 		}
 
-		FVector Door = Center - Along * (Length * 0.22f) + Side * (Face + 12.f);
-		Door.Z = Bottom + 140.f;
-		const FVector DoorScale = bAlongY ? FVector(0.45f, 1.6f, 2.7f) : FVector(1.6f, 0.45f, 2.7f);
-		SpawnMesh(Door, DoorScale, FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.1f, 0.06f, 0.035f), false, 0.45f, 0.1f, 140.f,
-			TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-		const FVector Lintel = bAlongY ? FVector(0.4f, 2.1f, 0.28f) : FVector(2.1f, 0.4f, 0.28f);
-		SpawnMesh(Door + FVector(0.f, 0.f, 155.f) + Side * 10.f, Lintel, FRotator::ZeroRotator, CubeMesh(), Stone, false, 0.65f, 0.f, 160.f, WallD, WallN, WallR);
-		++Doors;
 	}
+	SpawnFacadeDoors(Center, Scale);
+	Doors = 2;
 
 	UE_LOG(LogMeridien, Display, TEXT("Facade %s : plinthes %d, pilastres %d, fenetres %d, portes %d (deux faces)."),
 		*Center.ToCompactString(), Plinths, Piers, Windows, Doors);
@@ -612,8 +868,19 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.32f, 0.32f, 0.33f), true, 0.78f, 0.f, 200.f, QuayD, QuayN, QuayR);
 	UE_LOG(LogMeridien, Display, TEXT("Sol : %s (asphalte %s), tuile 200 cm sur l'echelle de l'acteur, teinte sombre pour eviter le blanc crame."),
 		QuayD, bAsphalt ? TEXT("oui") : TEXT("non, repli concrete_floor_worn"));
-	SpawnMesh(FVector(0.f, 5200.f, 22.f), FVector(88.f, 0.55f, 0.4f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
-	SpawnMesh(FVector(2100.f, 4300.f, 18.f), FVector(0.5f, 18.f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
+	FMNFabFit ConcreteWall;
+	const bool bConcreteWall = LoadFab(TEXT("dirty_leaking_concrete_wall_gltf"), 300.f, true, ConcreteWall);
+	if (bConcreteWall)
+	{
+		TileFab(ConcreteWall, FVector(-4400.f, 5200.f, 0.f), FVector(4400.f, 5200.f, 0.f), TEXT("mur quai"));
+		TileFab(ConcreteWall, FVector(2100.f, 3400.f, 0.f), FVector(2100.f, 5200.f, 0.f), TEXT("mur quai retour"));
+	}
+	else
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Fab mur beton ABSENT, cubes."));
+		SpawnMesh(FVector(0.f, 5200.f, 22.f), FVector(88.f, 0.55f, 0.4f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
+		SpawnMesh(FVector(2100.f, 4300.f, 18.f), FVector(0.5f, 18.f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
+	}
 	const FVector Puddles[] = {
 		FVector(-400.f, 600.f, 4.f), FVector(900.f, 1400.f, 4.f), FVector(300.f, 2400.f, 4.f),
 		FVector(-1200.f, 1800.f, 4.f), FVector(1600.f, 2800.f, 4.f), FVector(400.f, 3600.f, 4.f)
@@ -624,19 +891,45 @@ void AMNLevelDirector::BuildMarseille()
 	}
 	SpawnMesh(FVector(0.f, 7200.f, -40.f), FVector(120.f, 40.f, 0.15f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.012f, 0.02f, 0.03f), false, 0.04f, 0.08f, 14.f, nullptr, nullptr, nullptr);
 
-	SpawnMesh(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
-	SpawnMesh(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
-	SpawnMesh(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f));
-
-	SpawnMesh(FVector(-1600.f, 200.f, 120.f), FVector(18.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 8.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-	SpawnMesh(FVector(200.f, 200.f, 120.f), FVector(6.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 6.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-	SpawnMesh(FVector(1400.f, 200.f, 120.f), FVector(10.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 6.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
-	for (int32 Fence = 0; Fence < 8; ++Fence)
+	if (bConcreteWall)
 	{
-		SpawnProp(TEXT("modular_chainlink_fence"), FVector(-2400.f + Fence * 280.f, 210.f, 0.f), FRotator(0.f, 90.f, 0.f));
+		TileFab(ConcreteWall, FVector(-220.f, -600.f, 0.f), FVector(-220.f, 200.f, 0.f), TEXT("mur fond"));
+		SpawnFacadeDoors(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
+		TileFab(ConcreteWall, FVector(220.f, -600.f, 0.f), FVector(220.f, 200.f, 0.f), TEXT("mur fond"));
+		SpawnFacadeDoors(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
+		TileFab(ConcreteWall, FVector(-220.f, -620.f, 0.f), FVector(220.f, -620.f, 0.f), TEXT("mur fond"));
+		SpawnFacadeDoors(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f));
+	}
+	else
+	{
+		SpawnMesh(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(-220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
+		SpawnMesh(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(220.f, -200.f, 160.f), FVector(0.4f, 8.f, 3.2f));
+		SpawnMesh(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(0.f, -620.f, 160.f), FVector(4.4f, 0.4f, 3.2f));
+	}
+
+	FMNFabFit FenceMesh;
+	if (LoadFab(TEXT("chain_link_fence_gltf"), 220.f, true, FenceMesh))
+	{
+		TileFab(FenceMesh, FVector(-2500.f, 200.f, 0.f), FVector(-700.f, 200.f, 0.f), TEXT("cloture"));
+		TileFab(FenceMesh, FVector(-100.f, 200.f, 0.f), FVector(500.f, 200.f, 0.f), TEXT("cloture"));
+		TileFab(FenceMesh, FVector(900.f, 200.f, 0.f), FVector(1900.f, 200.f, 0.f), TEXT("cloture"));
+		TileFab(FenceMesh, FVector(-2500.f, 200.f, 0.f), FVector(-2500.f, 2400.f, 0.f), TEXT("cloture"));
+		TileFab(FenceMesh, FVector(2000.f, 200.f, 0.f), FVector(2000.f, 3800.f, 0.f), TEXT("cloture"));
+		TileFab(FenceMesh, FVector(-1000.f, 3200.f, 0.f), FVector(1900.f, 3200.f, 0.f), TEXT("cloture"));
+	}
+	else
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Fab cloture ABSENTE, cubes."));
+		SpawnMesh(FVector(-1600.f, 200.f, 120.f), FVector(18.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 8.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+		SpawnMesh(FVector(200.f, 200.f, 120.f), FVector(6.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 6.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+		SpawnMesh(FVector(1400.f, 200.f, 120.f), FVector(10.f, 0.2f, 2.4f), FRotator::ZeroRotator, CubeMesh(), Steel, true, 0.45f, 0.7f, 6.f, TEXT("rusty_metal_02_diff_1k"), TEXT("rusty_metal_02_nor_gl_1k"), TEXT("rusty_metal_02_rough_1k"));
+		for (int32 Fence = 0; Fence < 8; ++Fence)
+		{
+			SpawnProp(TEXT("modular_chainlink_fence"), FVector(-2400.f + Fence * 280.f, 210.f, 0.f), FRotator(0.f, 90.f, 0.f));
+		}
 	}
 
 	SpawnContainer(FVector(-200.f, 1500.f, 0.f), 90.f, Red, 2);
@@ -676,12 +969,31 @@ void AMNLevelDirector::BuildMarseille()
 	SpawnMesh(FVector(1750.f, 4490.f, 40.f), FVector(2.2f, 0.55f, 0.32f), FRotator(0.f, 6.f, 0.f), CubeMesh(), Hull * 0.8f, true, 0.5f, 0.1f, 180.f, TEXT("rusty_metal_02_diff_1k"), nullptr, nullptr);
 	SpawnMesh(FVector(1180.f, 4520.f, 115.f), FVector(1.5f, 1.05f, 0.7f), FRotator(0.f, 6.f, 0.f), CubeMesh(), FLinearColor(0.35f, 0.32f, 0.28f), true, 0.7f, 0.f, 200.f, nullptr, nullptr, nullptr);
 
-	SpawnMesh(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f));
-	SpawnMesh(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f));
-	SpawnMesh(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
-	DressFacade(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f));
+	FMNFabFit Entrance;
+	if (LoadFab(TEXT("entrance_to_abandoned_machine_factory_swiderski_gltf"), 1000.f, false, Entrance))
+	{
+		const float Yaw = FabYaw(Entrance.ExtentCm, FVector(1.f, 0.f, 0.f));
+		SpawnFab(Entrance, FVector(-1800.f, 2500.f, 0.f), FRotator(0.f, Yaw, 0.f), true);
+		UE_LOG(LogMeridien, Display, TEXT("Fab entree usine : placee, yaw %.0f."), Yaw);
+	}
+	else
+	{
+		UE_LOG(LogMeridien, Warning, TEXT("Fab entree usine ABSENTE, facade cubes."));
+		SpawnMesh(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(-1800.f, 2500.f, 160.f), FVector(12.f, 0.3f, 3.2f));
+	}
+	if (bConcreteWall)
+	{
+		TileFab(ConcreteWall, FVector(-2400.f, 3400.f, 0.f), FVector(-1200.f, 3400.f, 0.f), TEXT("mur fond"));
+		TileFab(ConcreteWall, FVector(-2400.f, 2500.f, 0.f), FVector(-2400.f, 3400.f, 0.f), TEXT("mur fond"));
+	}
+	else
+	{
+		SpawnMesh(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(-1800.f, 3400.f, 160.f), FVector(12.f, 0.3f, 3.2f));
+		SpawnMesh(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
+		DressFacade(FVector(-2400.f, 2950.f, 160.f), FVector(0.3f, 9.f, 3.2f));
+	}
 	SpawnMesh(FVector(-1200.f, 2300.f, 160.f), FVector(0.3f, 3.5f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
 	DressFacade(FVector(-1200.f, 2300.f, 160.f), FVector(0.3f, 3.5f, 3.2f));
 	SpawnMesh(FVector(-1200.f, 3300.f, 160.f), FVector(0.3f, 2.2f, 3.2f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.82f, 0.f, 250.f, WallD, WallN, WallR);
