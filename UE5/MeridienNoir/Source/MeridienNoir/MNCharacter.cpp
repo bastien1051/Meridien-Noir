@@ -1,4 +1,5 @@
 #include "MNCharacter.h"
+#include "MNMannequin.h"
 #include "MNGameInstance.h"
 #include "MNGameMode.h"
 #include "MNGuard.h"
@@ -76,26 +77,15 @@ void AMNCharacter::BeginPlay()
 
 void AMNCharacter::LoadAppearance()
 {
-	USkeletalMeshComponent* MeshComp = GetMesh();
-	MeshComp->SetRelativeLocation(FVector(0.f, 0.f, -90.f));
-	MeshComp->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
-	MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")))
-	{
-		MeshComp->SetSkeletalMesh(Body);
-	}
-	else if (USkeletalMesh* Alt = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny")))
-	{
-		MeshComp->SetSkeletalMesh(Alt);
-	}
-	if (UClass* ABP = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny_C")))
-	{
-		MeshComp->SetAnimInstanceClass(ABP);
-	}
-	else if (UClass* Alt = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Animations/ABP_Unarmed.ABP_Unarmed_C")))
-	{
-		MeshComp->SetAnimInstanceClass(Alt);
-	}
+	UpdateCostume();
+}
+
+void AMNCharacter::UpdateCostume()
+{
+	const FLinearColor Color = bDisguised
+		? FLinearColor(0.85f, 0.42f, 0.06f)
+		: FLinearColor(0.055f, 0.06f, 0.07f);
+	MNMannequin::Dress(GetMesh(), Color, TEXT("heros"));
 }
 
 void AMNCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -335,43 +325,12 @@ void AMNCharacter::EmitMoveNoise(float DeltaSeconds)
 
 void AMNCharacter::RefreshVision()
 {
-	if (!FollowCamera)
-	{
-		return;
-	}
-	FPostProcessSettings& PP = FollowCamera->PostProcessSettings;
-	FollowCamera->PostProcessBlendWeight = (bNightVision || bThermal) ? 1.f : 0.f;
-	PP.bOverride_ColorSaturation = true;
-	PP.bOverride_ColorGain = true;
-	PP.bOverride_SceneColorTint = true;
-	PP.bOverride_AutoExposureBias = true;
-	float Bias = 1.05f;
+	float User = 1.15f;
 	if (UMNGameInstance* GI = GetGameInstance<UMNGameInstance>())
 	{
-		Bias = GI->Brightness;
+		User = GI->Brightness;
 	}
-	if (bNightVision)
-	{
-		PP.ColorSaturation = FVector4(0.2f, 1.f, 0.25f, 1.f);
-		PP.ColorGain = FVector4(0.4f, 1.6f, 0.45f, 1.f);
-		PP.SceneColorTint = FLinearColor(0.15f, 1.f, 0.3f);
-		PP.AutoExposureBias = Bias + 1.2f;
-	}
-	else if (bThermal)
-	{
-		PP.ColorSaturation = FVector4(1.2f, 0.4f, 0.2f, 1.f);
-		PP.ColorGain = FVector4(1.4f, 0.7f, 0.3f, 1.f);
-		PP.SceneColorTint = FLinearColor(1.f, 0.55f, 0.25f);
-		PP.AutoExposureBias = Bias + 0.4f;
-	}
-	else
-	{
-		PP.ColorSaturation = FVector4(1.f, 1.f, 1.f, 1.f);
-		PP.ColorGain = FVector4(1.f, 1.f, 1.f, 1.f);
-		PP.SceneColorTint = FLinearColor::White;
-		PP.AutoExposureBias = Bias;
-		FollowCamera->PostProcessBlendWeight = 1.f;
-	}
+	MNMannequin::ApplyVision(FollowCamera, bNightVision, bThermal, User);
 }
 
 void AMNCharacter::MoveForward(const FInputActionValue& Value)
@@ -621,6 +580,7 @@ void AMNCharacter::DoPrimary()
 			break;
 		case EMNInteractKind::Outfit:
 			bDisguised = true;
+			UpdateCostume();
 			if (Mode) Mode->Say(TEXT("MATHIS"), TEXT("Tenue de docker. Je marche, je ne cours pas."));
 			break;
 		default:
@@ -670,6 +630,7 @@ void AMNCharacter::DoGrab()
 		if (G && G->bDown && G->bCivilian && !bDisguised && FVector::Dist(G->GetActorLocation(), GetActorLocation()) < 160.f)
 		{
 			bDisguised = true;
+			UpdateCostume();
 			if (AMNGameMode* Mode = Cast<AMNGameMode>(UGameplayStatics::GetGameMode(this)))
 			{
 				Mode->Say(TEXT("MATHIS"), TEXT("Tenue de docker. Je marche, je ne cours pas."));
@@ -688,6 +649,7 @@ void AMNCharacter::DoGrab()
 	if (bDisguised && !FindInteract() && !FindBackstab())
 	{
 		bDisguised = false;
+		UpdateCostume();
 	}
 }
 

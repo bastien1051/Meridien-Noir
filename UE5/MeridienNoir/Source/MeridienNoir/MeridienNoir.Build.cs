@@ -7,6 +7,11 @@ public class MeridienNoir : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		bEnableExceptions = false;
 
+		PrivateDependencyModuleNames.AddRange(new string[]
+		{
+			"RenderCore"
+		});
+
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",

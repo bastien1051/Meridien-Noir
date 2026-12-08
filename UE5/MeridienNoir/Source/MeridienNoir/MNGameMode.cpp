@@ -11,6 +11,8 @@
 #include "HAL/FileManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/Paths.h"
+#include "RenderingThread.h"
+#include "ShaderCompiler.h"
 #include "UnrealClient.h"
 
 AMNGameMode::AMNGameMode()
@@ -289,41 +291,59 @@ void AMNGameMode::ApplySave(UMNSaveGame* Save)
 
 void AMNGameMode::BeginShots()
 {
-	if (ShotIndex >= 0)
+	if (ShotIndex >= 0 || bShotWarmup)
 	{
 		return;
 	}
 	bShotsPending = true;
-	ShotIndex = 0;
-	AdvanceShot();
+	bShotWarmup = true;
+	ShotWait = 0.f;
+	UE_LOG(LogMeridien, Display, TEXT("MN.TakeShots : attente du niveau, des shaders et du streaming."));
+	GetWorldTimerManager().SetTimer(ShotTimerHandle, this, &AMNGameMode::PollShotWarmup, 1.f, true);
 }
 
-void AMNGameMode::AdvanceShot()
+void AMNGameMode::PollShotWarmup()
 {
-	static const TCHAR* Names[] = {
-		TEXT("01_titre"), TEXT("02_quais"), TEXT("03_ombre"), TEXT("04_vision_nocturne"),
-		TEXT("05_neutralisation"), TEXT("06_deguisement"), TEXT("07_otage"), TEXT("08_classement")
-	};
-	static const TCHAR* Keys[] = { TEXT("Shadow"), TEXT("Night"), TEXT("Takedown"), TEXT("Disguise"), TEXT("Hostage") };
-	if (ShotIndex >= 8)
+	ShotWait += 1.f;
+	const bool bCompiling = GShaderCompilingManager && GShaderCompilingManager->IsCompiling();
+	UE_LOG(LogMeridien, Display, TEXT("Warmup captures %.0fs, shaders=%d"), ShotWait, bCompiling ? 1 : 0);
+	if (bCompiling && ShotWait >= 8.f && GShaderCompilingManager && !bShadersFlushed)
 	{
-		UE_LOG(LogMeridien, Log, TEXT("Captures terminées dans Saved/Screenshots."));
+		bShadersFlushed = true;
+		GShaderCompilingManager->FinishAllCompilation();
+	}
+	if (ShotWait < 8.f || (bCompiling && ShotWait < 75.f))
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(ShotTimerHandle);
+	FlushRenderingCommands();
+	ShotIndex = 0;
+	StageShot();
+}
+
+void AMNGameMode::StageShot()
+{
+	static const TCHAR* Keys[] = {
+		TEXT("Title"), TEXT("Docks"), TEXT("Shadow"), TEXT("Night"), TEXT("Takedown"), TEXT("Disguise"), TEXT("Hostage"), TEXT("Rating")
+	};
+	if (ShotIndex < 0 || ShotIndex >= 8)
+	{
 		return;
 	}
 	AMNPlayerController* PC = Cast<AMNPlayerController>(UGameplayStatics::GetPlayerController(this, 0));
 	if (ShotIndex == 0)
 	{
 		ReturnToTitle();
-		if (Director) Director->PrepareShot(TEXT("Title"));
-	}
-	else if (ShotIndex == 1)
-	{
-		if (PC) PC->HideMenus();
-		if (Director) Director->PrepareShot(TEXT("Docks"));
 	}
 	else if (ShotIndex == 7)
 	{
-		Detections = 0; Kills = 0; Knockouts = 2; BodiesFound = 0; Elapsed = 754.f;
+		if (PC) PC->HideMenus();
+		Detections = 0;
+		Kills = 0;
+		Knockouts = 2;
+		BodiesFound = 0;
+		Elapsed = 754.f;
 		if (PC) PC->ShowRating(TEXT("Fantôme"), TEXT("Ils n'ont rien vu. Le port dort encore."));
 	}
 	else
@@ -333,17 +353,35 @@ void AMNGameMode::AdvanceShot()
 			StartMarseille();
 		}
 		if (PC) PC->HideMenus();
-		if (Director && ShotIndex >= 2 && ShotIndex <= 6)
-		{
-			Director->PrepareShot(Keys[ShotIndex - 2]);
-		}
 	}
+	if (Director)
+	{
+		Director->PrepareShot(Keys[ShotIndex]);
+	}
+	GetWorldTimerManager().SetTimer(ShotTimerHandle, this, &AMNGameMode::CaptureShot, 2.f, false);
+}
+
+void AMNGameMode::CaptureShot()
+{
+	static const TCHAR* Names[] = {
+		TEXT("01_titre"), TEXT("02_quais"), TEXT("03_ombre"), TEXT("04_vision_nocturne"),
+		TEXT("05_neutralisation"), TEXT("06_deguisement"), TEXT("07_otage"), TEXT("08_classement")
+	};
+	if (ShotIndex < 0 || ShotIndex >= 8)
+	{
+		return;
+	}
+	FlushRenderingCommands();
 	const FString Dir = FPaths::ProjectSavedDir() / TEXT("Screenshots");
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	const FString File = Dir / FString(Names[ShotIndex]) + TEXT(".png");
 	FScreenshotRequest::RequestScreenshot(File, false, false);
-	UE_LOG(LogMeridien, Log, TEXT("Capture : %s"), *File);
+	UE_LOG(LogMeridien, Display, TEXT("Capture : %s"), *File);
 	++ShotIndex;
-	FTimerHandle Handle;
-	GetWorldTimerManager().SetTimer(Handle, this, &AMNGameMode::AdvanceShot, 1.15f, false);
+	if (ShotIndex >= 8)
+	{
+		UE_LOG(LogMeridien, Display, TEXT("Captures terminées dans Saved/Screenshots."));
+		return;
+	}
+	GetWorldTimerManager().SetTimer(ShotTimerHandle, this, &AMNGameMode::StageShot, 0.4f, false);
 }

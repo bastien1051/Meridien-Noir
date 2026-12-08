@@ -85,6 +85,7 @@ public:
 	TObjectPtr<AMNGuard> Grabbed;
 
 	float GetExposure() const { return LightExposure; }
+	void UpdateCostume();
 	FString GetPrompt() const;
 	void ApplyHurt(float Amount, AActor* From);
 	void NoteDisguiseWatch(float Delta, float Distance, bool bSprintFlag);

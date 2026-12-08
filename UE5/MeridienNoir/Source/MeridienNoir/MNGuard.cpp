@@ -1,4 +1,5 @@
 #include "MNGuard.h"
+#include "MNMannequin.h"
 #include "MNGuardAIController.h"
 #include "MNCharacter.h"
 #include "MNGameMode.h"
@@ -26,31 +27,24 @@ AMNGuard::AMNGuard()
 void AMNGuard::BeginPlay()
 {
 	Super::BeginPlay();
-	TryLoadMesh();
+	ApplyLook();
 }
 
-void AMNGuard::TryLoadMesh()
+void AMNGuard::ApplyLook()
 {
-	USkeletalMeshComponent* MeshComp = GetMesh();
-	if (!MeshComp)
+	FLinearColor Color(0.07f, 0.085f, 0.12f);
+	const TCHAR* Who = TEXT("garde");
+	if (bCivilian)
 	{
-		return;
+		Color = FLinearColor(0.62f, 0.3f, 0.05f);
+		Who = TEXT("docker");
 	}
-	MeshComp->SetRelativeLocation(FVector(0.f, 0.f, -88.f));
-	MeshComp->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
-	MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")))
+	else if (bEnforcer)
 	{
-		MeshComp->SetSkeletalMesh(Body);
+		Color = FLinearColor(0.16f, 0.045f, 0.05f);
+		Who = TEXT("controleur");
 	}
-	else if (USkeletalMesh* Alt = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny")))
-	{
-		MeshComp->SetSkeletalMesh(Alt);
-	}
-	if (UClass* ABP = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny_C")))
-	{
-		MeshComp->SetAnimInstanceClass(ABP);
-	}
+	MNMannequin::Dress(GetMesh(), Color, Who);
 }
 
 FString AMNGuard::StateLabel() const

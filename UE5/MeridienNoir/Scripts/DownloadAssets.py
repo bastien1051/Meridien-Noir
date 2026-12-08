@@ -34,7 +34,16 @@ def main():
             continue
         print("telechargement", name)
         try:
-            urllib.request.urlretrieve(url, dest)
+            request = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "*/*",
+                    "Referer": "https://ambientcg.com/",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=120) as response, open(dest, "wb") as handle:
+                handle.write(response.read())
             print("  ", os.path.getsize(dest), "octets")
             ok += 1
         except Exception as exc:

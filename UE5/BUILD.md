@@ -45,7 +45,7 @@ cd /d C:\src\Meridien-Noir\UE5\MeridienNoir
 py -3 Scripts\DownloadAssets.py
 ```
 
-Puis import et copie de Manny depuis le template Third Person (éditeur, Python du moteur) :
+Puis import des textures et duplication des mannequins depuis le plugin MoverTests (le dossier Templates n'existe pas dans cette install). Le `.uproject` active `MoverTests` le temps de cette copie. L'éditeur, Python du moteur :
 
 ```bat
 "C:\Users\basti\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "C:\src\Meridien-Noir\UE5\MeridienNoir\MeridienNoir.uproject" -ExecutePythonScript="C:\src\Meridien-Noir\UE5\MeridienNoir\Scripts\SetupContent.py" -stdout -unattended -nosplash
@@ -91,7 +91,7 @@ Huit PNG dans `UE5\MeridienNoir\Saved\Screenshots` :
 "C:\Users\basti\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "C:\src\Meridien-Noir\UE5\MeridienNoir\MeridienNoir.uproject" -game -windowed -ResX=1600 -ResY=900 -ExecCmds="MN.TakeShots"
 ```
 
-La commande console `MN.TakeShots` enchaîne titre, quais, ombre, vision nocturne, neutralisation, déguisement, otage, classement. Laissez la fenêtre ouverte une vingtaine de secondes.
+La commande console `MN.TakeShots` attend la fin des shaders (au moins 8 s, jusqu'à environ 75 s), puis cadre huit plans sur le port et écrit les PNG dans `Saved/Screenshots`. Laissez la fenêtre ouverte jusqu'au log `Captures terminées`. Dans `Saved/Logs`, la ligne `Build Marseille : meshes N/N` doit montrer autant de meshes valides que d'acteurs, et `Personnage heros/garde/otage` doit citer un chemin `SKM_Manny` et non `ABSENT`.
 
 ## 6. Paquet Windows (RunUAT)
 
@@ -105,19 +105,19 @@ Le jeu cuit `/Engine/Maps/Entry` (voir `Config/DefaultGame.ini`). Le niveau est 
 
 ## Personnages et MetaHumans
 
-Sans `SetupContent.py`, le code tourne mais les meshes Manny sont absents (log, personnage invisible ou sans anim). Après la copie :
+Sans `SetupContent.py`, le code cherche encore `/MoverTests/Characters/Mannequins` (plugin actif). Après la duplication, les chemins sont :
 
-- mesh : `/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple` puis `SKM_Manny`
-- AnimBP : `/Game/Characters/Mannequins/Animations/ABP_Manny` (classe `ABP_Manny_C`), sinon `ABP_Unarmed`
+- mesh : `/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple` puis `SKM_Manny`, sinon les mêmes sous `/MoverTests`
+- locomotion : `UMNMannequinAnimInstance` (C++), blendspace `BS_MM_WalkRun`, sinon `MM_Idle` / `MM_Walk_Fwd` / `MM_Run_Fwd`. Pas d'`ABP_Manny` (il dépend de Mover). L'accroupi sans clip dédié raccourcit le mesh.
 
-Manny est le contenu Epic du template. Il n'est pas dans git. C'est un humain skinné, habillé, avec une AnimBP de locomotion (marche, course, accroupi) si le template la fournit.
+Les teintes sont des instances dynamiques de `M_Surface` : héros sombre, gardes bleu-gris, contrôleur sombre rouge, docker orange, otage clair. Ce ne sont pas encore des MetaHumans.
 
 Pour remplacer par un MetaHuman plus tard :
 
 1. Créer ou importer le MetaHuman dans ce projet (compte Epic, Quixel Bridge / Fab). Ne pas committer les gros assets si la licence Fab l'interdit.
 2. Créer un Blueprint enfant de `MNCharacter` (et un de `MNGuard`, un de `MNHostage`).
 3. Assigner le Skeletal Mesh et l'AnimBP du MetaHuman. Les AnimBP Manny ne jouent pas sur un squelette MetaHuman sans retarget.
-4. Dans `MNGameMode`, ou sur le director, spawn la classe Blueprint à la place de `AMNCharacter` / `AMNGuard` quand vous l'aurez. Les propriétés `Body` ne sont pas encore un `TSoftObjectPtr` exposé sur un détail d'éditeur pour chaque spawn : le chargement est dans `LoadAppearance` / `TryLoadMesh`. Le point de branchement est ces deux fonctions. Un Blueprint enfant qui remplace le mesh dans le constructeur (ou un `TSubclassOf` que vous ajouterez) suffit.
+4. Le chargement est dans `MNMannequin::Dress`, appelé par `AMNCharacter::UpdateCostume`, `AMNGuard::ApplyLook` et `AMNHostage::TryLoadMesh`. Un Blueprint enfant qui remplace le mesh après `BeginPlay` suffit.
 5. Megascans / Fab : importer dans `/Game/Megascans`. Le Python peut ensuite les assigner. Le C++ cherche d'abord `/Game/Materials/M_Surface`.
 
 Les gardes utilisent la perception UE (`UAIPerceptionComponent`, vue et ouïe) et une machine à états C++ : calme, méfiant, enquête, alerte, fouille. Pas d'asset Behavior Tree à ouvrir : l'arbre n'est pas requis pour lancer la mission. On pourra remplacer `AMNGuardAIController::RunState` par un StateTree plus tard.

@@ -1,11 +1,14 @@
 #include "MNLevelDirector.h"
 #include "MNCharacter.h"
+#include "MNGameInstance.h"
 #include "MNGameMode.h"
 #include "MNGuard.h"
 #include "MNHostage.h"
 #include "MNInteractPoint.h"
 #include "MNSaveGame.h"
 #include "MNShootableLight.h"
+#include "MNMannequin.h"
+#include "MeridienNoir.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -17,11 +20,16 @@
 #include "Components/TextRenderComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/Light.h"
 #include "Engine/PointLight.h"
 #include "Engine/PostProcessVolume.h"
+#include "Engine/SkyAtmosphere.h"
 #include "Engine/SkyLight.h"
+#include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/TextureCube.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -81,9 +89,10 @@ AActor* AMNLevelDirector::SpawnMesh(const FVector& Loc, const FVector& Scale, co
 	{
 		return nullptr;
 	}
-	Actor->SetMobility(EComponentMobility::Static);
+	Actor->SetMobility(EComponentMobility::Movable);
 	if (UStaticMeshComponent* SMC = Actor->GetStaticMeshComponent())
 	{
+		SMC->SetMobility(EComponentMobility::Movable);
 		SMC->SetStaticMesh(Mesh);
 		SMC->SetWorldScale3D(Scale);
 		if (!bBlock)
@@ -129,6 +138,7 @@ AMNGuard* AMNLevelDirector::SpawnGuard(const FName& Id, const FString& Name, con
 	Guard->bTrainingDummy = bDummy;
 	Guard->Patrol = Path;
 	Guard->LastKnown = Loc;
+	Guard->ApplyLook();
 	Spawned.Add(Guard);
 	return Guard;
 }
@@ -149,21 +159,86 @@ AMNInteractPoint* AMNLevelDirector::SpawnPoint(EMNInteractKind Kind, const FName
 	return Point;
 }
 
+void AMNLevelDirector::StripDefaultLighting()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	TArray<AActor*> Kill;
+	auto IsOurs = [this](const AActor* Actor)
+	{
+		for (const TObjectPtr<AActor>& Item : Spawned)
+		{
+			if (Item.Get() == Actor)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	auto Collect = [&](UClass* Cls)
+	{
+		TArray<AActor*> Found;
+		UGameplayStatics::GetAllActorsOfClass(World, Cls, Found);
+		for (AActor* Actor : Found)
+		{
+			if (Actor && !IsOurs(Actor))
+			{
+				Kill.AddUnique(Actor);
+			}
+		}
+	};
+	Collect(ADirectionalLight::StaticClass());
+	Collect(ASkyLight::StaticClass());
+	Collect(APointLight::StaticClass());
+	Collect(ASpotLight::StaticClass());
+	Collect(AExponentialHeightFog::StaticClass());
+	Collect(APostProcessVolume::StaticClass());
+	Collect(ASkyAtmosphere::StaticClass());
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		const FString ClassName = It->GetClass()->GetName();
+		if (ClassName.Contains(TEXT("SkySphere")) || ClassName.Contains(TEXT("VolumetricCloud")))
+		{
+			if (!IsOurs(*It))
+			{
+				Kill.AddUnique(*It);
+			}
+		}
+	}
+	for (AActor* Actor : Kill)
+	{
+		Actor->Destroy();
+	}
+	UE_LOG(LogMeridien, Display, TEXT("Eclairage de la carte Entry retiré : %d acteurs."), Kill.Num());
+}
+
 void AMNLevelDirector::SpawnSky()
 {
+	StripDefaultLighting();
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	ADirectionalLight* Moon = GetWorld()->SpawnActor<ADirectionalLight>(FVector(0, 0, 800), FRotator(-38.f, 40.f, 0.f), Params);
+	ASkyAtmosphere* Atmo = GetWorld()->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+	if (Atmo)
+	{
+		Spawned.Add(Atmo);
+	}
+
+	ADirectionalLight* Moon = GetWorld()->SpawnActor<ADirectionalLight>(FVector(0, 0, 800), FRotator(12.f, -40.f, 0.f), Params);
 	if (Moon)
 	{
 		Moon->SetMobility(EComponentMobility::Movable);
-		Moon->GetLightComponent()->SetIntensity(10.f);
-		Moon->GetLightComponent()->SetLightColor(FLinearColor(0.72f, 0.82f, 1.f));
-		Moon->GetLightComponent()->SetCastShadows(true);
 		if (UDirectionalLightComponent* Dir = Cast<UDirectionalLightComponent>(Moon->GetLightComponent()))
 		{
+			Dir->SetMobility(EComponentMobility::Movable);
+			Dir->SetIntensity(0.45f);
+			Dir->SetLightColor(FLinearColor(0.62f, 0.74f, 1.f));
+			Dir->SetCastShadows(true);
 			Dir->SetAtmosphereSunLight(true);
+			Dir->AtmosphereSunLightIndex = 0;
 		}
 		Spawned.Add(Moon);
 	}
@@ -171,13 +246,26 @@ void AMNLevelDirector::SpawnSky()
 	ASkyLight* Sky = GetWorld()->SpawnActor<ASkyLight>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	if (Sky && Sky->GetLightComponent())
 	{
-		Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-		Sky->GetLightComponent()->SetIntensity(2.4f);
-		Sky->GetLightComponent()->SetLightColor(FLinearColor(0.55f, 0.68f, 0.95f));
-		Sky->GetLightComponent()->SetLowerHemisphereColor(FLinearColor(0.18f, 0.16f, 0.14f));
-		Sky->GetLightComponent()->bLowerHemisphereIsBlack = false;
-		Sky->GetLightComponent()->SetRealTimeCapture(false);
-		Sky->GetLightComponent()->RecaptureSky();
+		USkyLightComponent* SkyComp = Sky->GetLightComponent();
+		SkyComp->SetMobility(EComponentMobility::Movable);
+		SkyComp->SetLowerHemisphereColor(FLinearColor(0.015f, 0.02f, 0.035f));
+		SkyComp->bLowerHemisphereIsBlack = false;
+		SkyComp->SetRealTimeCapture(false);
+		UTextureCube* NightHDR = LoadObject<UTextureCube>(nullptr, TEXT("/Game/External/dikhololo_night_1k.dikhololo_night_1k"));
+		if (NightHDR)
+		{
+			SkyComp->SetCubemap(NightHDR);
+			SkyComp->SourceType = SLS_SpecifiedCubemap;
+			SkyComp->SetIntensity(0.85f);
+			UE_LOG(LogMeridien, Display, TEXT("SkyLight : cubemap %s"), *NightHDR->GetPathName());
+		}
+		else
+		{
+			SkyComp->SetIntensity(0.28f);
+			SkyComp->SetLightColor(FLinearColor(0.18f, 0.24f, 0.4f));
+			SkyComp->RecaptureSky();
+			UE_LOG(LogMeridien, Display, TEXT("SkyLight : pas de HDRI, recapture du ciel nocturne."));
+		}
 		Spawned.Add(Sky);
 	}
 
@@ -185,40 +273,40 @@ void AMNLevelDirector::SpawnSky()
 	if (FogActor)
 	{
 		UExponentialHeightFogComponent* Fog = FogActor->GetComponent();
-		Fog->SetFogDensity(0.008f);
-		Fog->SetFogHeightFalloff(0.18f);
-		Fog->SetFogInscatteringColor(FLinearColor(0.45f, 0.4f, 0.34f));
+		Fog->SetMobility(EComponentMobility::Movable);
+		Fog->SetFogDensity(0.01f);
+		Fog->SetFogHeightFalloff(0.22f);
+		Fog->SetFogInscatteringColor(FLinearColor(0.015f, 0.02f, 0.04f));
 		Fog->SetVolumetricFog(true);
-		Fog->VolumetricFogDistance = 5000.f;
-		Fog->VolumetricFogExtinctionScale = 0.35f;
+		Fog->VolumetricFogDistance = 3500.f;
+		Fog->VolumetricFogExtinctionScale = 0.22f;
 		Spawned.Add(FogActor);
-	}
-
-	AActor* Atmo = GetWorld()->SpawnActor<AActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
-	if (Atmo)
-	{
-		USkyAtmosphereComponent* Comp = NewObject<USkyAtmosphereComponent>(Atmo);
-		Comp->RegisterComponent();
-		Atmo->SetRootComponent(Comp);
-		Spawned.Add(Atmo);
 	}
 
 	APostProcessVolume* PP = GetWorld()->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	if (PP)
 	{
 		PP->bUnbound = true;
+		PP->Settings.bOverride_AutoExposureMethod = true;
+		PP->Settings.AutoExposureMethod = EAutoExposureMethod::AEM_Histogram;
+		PP->Settings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+		PP->Settings.AutoExposureApplyPhysicalCameraExposure = true;
 		PP->Settings.bOverride_AutoExposureBias = true;
-		PP->Settings.AutoExposureBias = 1.05f;
+		PP->Settings.AutoExposureBias = 0.f;
 		PP->Settings.bOverride_AutoExposureMinBrightness = true;
-		PP->Settings.AutoExposureMinBrightness = 0.7f;
+		PP->Settings.AutoExposureMinBrightness = -1.f;
 		PP->Settings.bOverride_AutoExposureMaxBrightness = true;
-		PP->Settings.AutoExposureMaxBrightness = 3.f;
+		PP->Settings.AutoExposureMaxBrightness = 1.f;
+		PP->Settings.bOverride_AutoExposureSpeedUp = true;
+		PP->Settings.AutoExposureSpeedUp = 4.f;
+		PP->Settings.bOverride_AutoExposureSpeedDown = true;
+		PP->Settings.AutoExposureSpeedDown = 2.f;
 		PP->Settings.bOverride_BloomIntensity = true;
-		PP->Settings.BloomIntensity = 0.55f;
+		PP->Settings.BloomIntensity = 0.35f;
 		PP->Settings.bOverride_BloomThreshold = true;
-		PP->Settings.BloomThreshold = 0.7f;
+		PP->Settings.BloomThreshold = 0.85f;
 		PP->Settings.bOverride_VignetteIntensity = true;
-		PP->Settings.VignetteIntensity = 0.25f;
+		PP->Settings.VignetteIntensity = 0.32f;
 		Spawned.Add(PP);
 	}
 
@@ -253,8 +341,8 @@ void AMNLevelDirector::BuildMarseille()
 	StartLocation = FVector(0.f, -900.f, 120.f);
 	SpawnSky();
 
-	const FLinearColor Asphalt(0.11f, 0.115f, 0.12f);
-	const FLinearColor Concrete(0.22f, 0.22f, 0.23f);
+	const FLinearColor Asphalt(0.045f, 0.048f, 0.052f);
+	const FLinearColor Concrete(0.09f, 0.092f, 0.098f);
 	const FLinearColor Red(0.28f, 0.08f, 0.07f);
 	const FLinearColor Blue(0.08f, 0.12f, 0.2f);
 	const FLinearColor Green(0.08f, 0.16f, 0.1f);
@@ -303,11 +391,14 @@ void AMNLevelDirector::BuildMarseille()
 	APointLight* Church = GetWorld()->SpawnActor<APointLight>(FVector(400.f, 9100.f, 1500.f), FRotator::ZeroRotator);
 	if (Church)
 	{
+		Church->SetMobility(EComponentMobility::Movable);
 		if (UPointLightComponent* ChurchLight = Cast<UPointLightComponent>(Church->GetLightComponent()))
 		{
-			ChurchLight->SetIntensity(12000.f);
-			ChurchLight->SetAttenuationRadius(2500.f);
-			ChurchLight->SetLightColor(FLinearColor(1.f, 0.82f, 0.55f));
+			ChurchLight->SetMobility(EComponentMobility::Movable);
+			ChurchLight->SetIntensity(9000.f);
+			ChurchLight->SetAttenuationRadius(7000.f);
+			ChurchLight->SetLightColor(FLinearColor(1.f, 0.78f, 0.48f));
+			ChurchLight->SetCastShadows(false);
 		}
 		Spawned.Add(Church);
 	}
@@ -376,6 +467,7 @@ void AMNLevelDirector::BuildMarseille()
 		Mode->Say(TEXT("PHARE"), TEXT("Mathis, ici Phare. Vieux-Port, nuit. Le Groupe Méridien fait transiter Cassandre dans le conteneur MR-14."));
 		Mode->Say(TEXT("PHARE"), TEXT("Manifeste, traceur, et l'inspecteur Morel. Le docker a une tenue. Le contrôleur du portail n'est pas dupe. Canot à l'est."));
 	}
+	LogBuildStats(TEXT("Marseille"));
 }
 
 void AMNLevelDirector::BuildTraining()
@@ -395,6 +487,7 @@ void AMNLevelDirector::BuildTraining()
 	SpawnLamp(TEXT("train"), FVector(0.f, 3400.f, 0.f), true);
 	SpawnGuard(TEXT("dummy"), TEXT("Mannequin"), FVector(0.f, 4600.f, 0.f), {}, false, false, false, true);
 	TrainingPrompt = TEXT("Avancez jusqu'au fond de la carrière.");
+	LogBuildStats(TEXT("Carriere"));
 }
 
 void AMNLevelDirector::Tick(float DeltaSeconds)
@@ -565,64 +658,199 @@ void AMNLevelDirector::ApplySave(UMNSaveGame* Save)
 	}
 }
 
-void AMNLevelDirector::PrepareShot(FName ShotName)
+void AMNLevelDirector::FrameCamera(const FVector& Eye, const FVector& Focus, float Fov)
 {
+	if (!TitleCamera)
+	{
+		return;
+	}
+	TitleCamera->SetActorLocation(Eye);
+	TitleCamera->SetActorRotation((Focus - Eye).Rotation());
+	if (UCameraComponent* Cam = TitleCamera->GetCameraComponent())
+	{
+		Cam->SetFieldOfView(Fov);
+	}
 	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 	{
-		if (ShotName == TEXT("Title") && TitleCamera)
+		PC->SetControlRotation((Focus - Eye).Rotation());
+		PC->SetViewTarget(TitleCamera.Get());
+	}
+}
+
+AMNGuard* AMNLevelDirector::FindGuard(FName Id) const
+{
+	for (const TObjectPtr<AActor>& Actor : Spawned)
+	{
+		if (AMNGuard* Guard = Cast<AMNGuard>(Actor.Get()))
 		{
-			PC->SetViewTarget(TitleCamera.Get());
-			return;
-		}
-		if (APawn* Pawn = PC->GetPawn())
-		{
-			PC->SetViewTarget(Pawn);
+			if (Guard->GuardId == Id)
+			{
+				return Guard;
+			}
 		}
 	}
-	AMNCharacter* Player = Cast<AMNCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-	if (!Player)
+	return nullptr;
+}
+
+void AMNLevelDirector::LogBuildStats(const TCHAR* Label) const
+{
+	int32 MeshActors = 0;
+	int32 ValidMeshes = 0;
+	int32 Lights = 0;
+	int32 Guards = 0;
+	int32 GuardMeshes = 0;
+	int32 Hostages = 0;
+	int32 HostageMeshes = 0;
+	for (const TObjectPtr<AActor>& Actor : Spawned)
 	{
+		AActor* A = Actor.Get();
+		if (!A)
+		{
+			continue;
+		}
+		if (const AStaticMeshActor* SM = Cast<AStaticMeshActor>(A))
+		{
+			++MeshActors;
+			if (const UStaticMeshComponent* Comp = SM->GetStaticMeshComponent())
+			{
+				if (Comp->GetStaticMesh())
+				{
+					++ValidMeshes;
+				}
+			}
+		}
+		if (A->IsA<ALight>() || A->IsA<AMNShootableLight>())
+		{
+			++Lights;
+		}
+		if (const AMNGuard* Guard = Cast<AMNGuard>(A))
+		{
+			++Guards;
+			if (MNMannequin::HasBody(Guard->GetMesh()))
+			{
+				++GuardMeshes;
+			}
+		}
+		if (const AMNHostage* Hostage = Cast<AMNHostage>(A))
+		{
+			++Hostages;
+			if (MNMannequin::HasBody(Hostage->GetMesh()))
+			{
+				++HostageMeshes;
+			}
+		}
+	}
+	int32 Heroes = 0;
+	int32 HeroMeshes = 0;
+	if (const AMNCharacter* Hero = Cast<AMNCharacter>(UGameplayStatics::GetPlayerPawn(this, 0)))
+	{
+		++Heroes;
+		if (MNMannequin::HasBody(Hero->GetMesh()))
+		{
+			++HeroMeshes;
+		}
+	}
+	UE_LOG(LogMeridien, Display, TEXT("Build %s : meshes %d/%d, lumieres %d, heros %d (mesh %d), gardes %d (mesh %d), otages %d (mesh %d)"),
+		Label, ValidMeshes, MeshActors, Lights, Heroes, HeroMeshes, Guards, GuardMeshes, Hostages, HostageMeshes);
+}
+
+void AMNLevelDirector::PrepareShot(FName ShotName)
+{
+	AMNCharacter* Player = Cast<AMNCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
+	auto Place = [](AActor* Actor, const FVector& Loc, const FRotator& Rot)
+	{
+		if (!Actor)
+		{
+			return;
+		}
+		Actor->SetActorLocation(Loc, false, nullptr, ETeleportType::TeleportPhysics);
+		Actor->SetActorRotation(Rot);
+	};
+	const bool bNight = ShotName == TEXT("Night");
+	if (Player)
+	{
+		Player->bNightVision = bNight;
+		Player->bThermal = false;
+		if (ShotName != TEXT("Disguise"))
+		{
+			Player->bDisguised = false;
+			Player->UpdateCostume();
+		}
+	}
+	if (UCameraComponent* Cam = TitleCamera ? TitleCamera->GetCameraComponent() : nullptr)
+	{
+		float User = 1.15f;
+		if (UMNGameInstance* GI = GetGameInstance<UMNGameInstance>())
+		{
+			User = GI->Brightness;
+		}
+		MNMannequin::ApplyVision(Cam, bNight, false, User);
+	}
+
+	if (ShotName == TEXT("Title") || ShotName == TEXT("Rating"))
+	{
+		FrameCamera(FVector(2100.f, -900.f, 820.f), FVector(100.f, 2400.f, 180.f), 58.f);
 		return;
 	}
 	if (ShotName == TEXT("Docks"))
 	{
-		if (TitleCamera)
+		Place(Player, FVector(480.f, 900.f, 100.f), FRotator(0.f, 80.f, 0.f));
+		if (Player) Player->UnCrouch();
+		FrameCamera(FVector(1100.f, 700.f, 260.f), FVector(-80.f, 1900.f, 160.f), 62.f);
+		return;
+	}
+	if (ShotName == TEXT("Shadow"))
+	{
+		Place(Player, FVector(220.f, 1680.f, 100.f), FRotator(0.f, 90.f, 0.f));
+		if (Player) Player->Crouch();
+		Place(FindGuard(TEXT("prom")), FVector(260.f, 2200.f, 90.f), FRotator(0.f, 90.f, 0.f));
+		FrameCamera(FVector(780.f, 1450.f, 170.f), FVector(220.f, 1850.f, 110.f), 48.f);
+		return;
+	}
+	if (ShotName == TEXT("Night"))
+	{
+		Place(Player, FVector(420.f, 1500.f, 100.f), FRotator(0.f, 70.f, 0.f));
+		if (Player) Player->UnCrouch();
+		Place(FindGuard(TEXT("prom")), FVector(180.f, 1900.f, 90.f), FRotator(0.f, -90.f, 0.f));
+		FrameCamera(FVector(900.f, 1300.f, 180.f), FVector(200.f, 1850.f, 140.f), 50.f);
+		return;
+	}
+	if (ShotName == TEXT("Takedown"))
+	{
+		Place(FindGuard(TEXT("prom")), FVector(1180.f, 1500.f, 90.f), FRotator(0.f, 90.f, 0.f));
+		Place(Player, FVector(1120.f, 1280.f, 100.f), FRotator(0.f, 90.f, 0.f));
+		if (Player) Player->UnCrouch();
+		FrameCamera(FVector(700.f, 1320.f, 160.f), FVector(1160.f, 1420.f, 120.f), 46.f);
+		return;
+	}
+	if (ShotName == TEXT("Disguise"))
+	{
+		if (Player)
 		{
-			TitleCamera->SetActorLocation(FVector(1600.f, 400.f, 700.f));
-			TitleCamera->SetActorRotation(FRotator(-8.f, 80.f, 0.f));
-			if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
-			{
-				PC->SetViewTarget(TitleCamera.Get());
-			}
+			Player->bDisguised = true;
+			Player->Suspicion = 0.4f;
+			Player->UnCrouch();
+			Player->UpdateCostume();
 		}
+		Place(Player, FVector(820.f, 40.f, 100.f), FRotator(0.f, -160.f, 0.f));
+		Place(FindGuard(TEXT("docker")), FVector(620.f, -80.f, 90.f), FRotator(0.f, 20.f, 0.f));
+		FrameCamera(FVector(1150.f, 280.f, 180.f), FVector(700.f, -20.f, 110.f), 46.f);
+		return;
 	}
-	else if (ShotName == TEXT("Shadow"))
+	if (ShotName == TEXT("Hostage"))
 	{
-		Player->SetActorLocation(FVector(400.f, 1600.f, 120.f));
-		Player->Crouch();
-	}
-	else if (ShotName == TEXT("Night"))
-	{
-		Player->SetActorLocation(FVector(500.f, 1700.f, 120.f));
-		Player->bNightVision = true;
-		Player->bThermal = false;
-	}
-	else if (ShotName == TEXT("Takedown"))
-	{
-		Player->bNightVision = false;
-		Player->SetActorLocation(FVector(620.f, 40.f, 120.f));
-	}
-	else if (ShotName == TEXT("Disguise"))
-	{
-		Player->bDisguised = true;
-		Player->Suspicion = 0.35f;
-		Player->SetActorLocation(FVector(900.f, 1600.f, 120.f));
-		Player->UnCrouch();
-	}
-	else if (ShotName == TEXT("Hostage"))
-	{
-		Player->bDisguised = false;
-		Player->bNightVision = false;
-		Player->SetActorLocation(FVector(-1600.f, 3000.f, 120.f));
+		if (Player)
+		{
+			Player->UpdateCostume();
+			Player->UnCrouch();
+		}
+		Place(Player, FVector(-1500.f, 2860.f, 100.f), FRotator(0.f, -40.f, 0.f));
+		TArray<AActor*> Hostages;
+		UGameplayStatics::GetAllActorsOfClass(this, AMNHostage::StaticClass(), Hostages);
+		if (Hostages.Num() > 0)
+		{
+			Place(Hostages[0], FVector(-1980.f, 3120.f, 100.f), FRotator(0.f, 140.f, 0.f));
+		}
+		FrameCamera(FVector(-980.f, 2720.f, 180.f), FVector(-1800.f, 3050.f, 120.f), 50.f);
 	}
 }

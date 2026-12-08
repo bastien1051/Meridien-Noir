@@ -79,10 +79,20 @@ public:
 	void BeginShots();
 
 	UFUNCTION()
-	void AdvanceShot();
+	void PollShotWarmup();
+
+	UFUNCTION()
+	void StageShot();
+
+	UFUNCTION()
+	void CaptureShot();
 
 	bool bShotsPending = false;
+	bool bShotWarmup = false;
+	bool bShadersFlushed = false;
 	int32 ShotIndex = -1;
+	float ShotWait = 0.f;
+	FTimerHandle ShotTimerHandle;
 
 private:
 	float SubtitleLeft = 0.f;

@@ -1,30 +1,37 @@
 """A lancer avec l'editeur Unreal, pas avec python.exe.
 
-Copie Manny depuis le template UE 5.8 et tente d'importer les textures CC0.
+Duplique les mannequins MoverTests vers /Game (les references restent valides)
+et importe les textures CC0.
 """
 
 import os
-import shutil
 import unreal
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTENT = os.path.join(ROOT, "Content")
-ENGINE_CANDIDATES = [
-    r"C:\Users\basti\Epic Games\UE_5.8\Templates\TP_ThirdPerson\Content\Characters",
-    r"C:\Users\basti\Epic Games\UE_5.8\Templates\TP_ThirdPersonBP\Content\Characters",
-    r"C:\Users\basti\Epic Games\UE_5.8\Engine\Templates\TP_ThirdPerson\Content\Characters",
-]
+SRC = "/MoverTests/Characters/Mannequins"
+DST = "/Game/Characters/Mannequins"
+SENTINEL = "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"
 
 
 def copy_mannequin():
-    dest = os.path.join(CONTENT, "Characters")
-    for src in ENGINE_CANDIDATES:
-        if os.path.isdir(src):
-            print("Copie des mannequins depuis", src)
-            shutil.copytree(src, dest, dirs_exist_ok=True)
-            return True
-    print("Mannequins introuvables. Verifiez le chemin du template Third Person.")
-    return False
+    lib = unreal.EditorAssetLibrary
+    if lib.does_asset_exist(SENTINEL) or lib.does_asset_exist("/Game/Characters/Mannequins/Meshes/SKM_Manny"):
+        unreal.log("Mannequins deja dans /Game")
+        return True
+    if not lib.does_directory_exist(SRC):
+        unreal.log_error(
+            "Dossier absent : /MoverTests/Characters/Mannequins. "
+            "Le plugin MoverTests doit etre actif (voir MeridienNoir.uproject)."
+        )
+        return False
+    if lib.does_directory_exist(DST):
+        lib.delete_directory(DST)
+    ok = lib.duplicate_directory(SRC, DST)
+    unreal.log("duplicate_directory %s -> %s : %s" % (SRC, DST, ok))
+    if not ok:
+        unreal.log_error("La duplication a echoue. Le jeu peut encore charger /MoverTests si le plugin reste actif.")
+    return bool(ok)
 
 
 def import_external():

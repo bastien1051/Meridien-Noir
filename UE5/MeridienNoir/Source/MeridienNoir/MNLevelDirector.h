@@ -45,6 +45,7 @@ public:
 	void ApplySave(UMNSaveGame* Save);
 	void FillSave(UMNSaveGame* Save) const;
 	void PrepareShot(FName ShotName);
+	void LogBuildStats(const TCHAR* Label) const;
 
 protected:
 	UPROPERTY()
@@ -58,6 +59,9 @@ protected:
 	AMNGuard* SpawnGuard(const FName& Id, const FString& Name, const FVector& Loc, const TArray<FVector>& Path, bool bEnf, bool bCiv, bool bCode, bool bDummy);
 	AMNInteractPoint* SpawnPoint(EMNInteractKind Kind, const FName& Id, const FVector& Loc, const FText& Prompt);
 	void SpawnSky();
+	void StripDefaultLighting();
+	void FrameCamera(const FVector& Eye, const FVector& Focus, float Fov);
+	AMNGuard* FindGuard(FName Id) const;
 	void ApplyColor(UPrimitiveComponent* Comp, const FLinearColor& Color);
 	UStaticMesh* CubeMesh();
 	UStaticMesh* CylinderMesh();

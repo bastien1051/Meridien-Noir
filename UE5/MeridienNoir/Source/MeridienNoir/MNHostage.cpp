@@ -1,4 +1,5 @@
 #include "MNHostage.h"
+#include "MNMannequin.h"
 #include "MNCharacter.h"
 #include "MNGameMode.h"
 #include "Components/CapsuleComponent.h"
@@ -26,25 +27,7 @@ void AMNHostage::BeginPlay()
 
 void AMNHostage::TryLoadMesh()
 {
-	USkeletalMeshComponent* MeshComp = GetMesh();
-	if (!MeshComp)
-	{
-		return;
-	}
-	MeshComp->SetRelativeLocation(FVector(0.f, 0.f, -88.f));
-	MeshComp->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
-	if (USkeletalMesh* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")))
-	{
-		MeshComp->SetSkeletalMesh(Body);
-	}
-	else if (USkeletalMesh* Alt = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny.SKM_Manny")))
-	{
-		MeshComp->SetSkeletalMesh(Alt);
-	}
-	if (UClass* ABP = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny_C")))
-	{
-		MeshComp->SetAnimInstanceClass(ABP);
-	}
+	MNMannequin::Dress(GetMesh(), FLinearColor(0.45f, 0.4f, 0.34f), TEXT("otage"));
 }
 
 void AMNHostage::FreeHostage()

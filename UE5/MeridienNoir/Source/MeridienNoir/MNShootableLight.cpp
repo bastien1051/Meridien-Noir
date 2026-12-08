@@ -13,6 +13,7 @@ AMNShootableLight::AMNShootableLight()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 
 	Pole = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pole"));
+	Pole->SetMobility(EComponentMobility::Movable);
 	Pole->SetupAttachment(RootComponent);
 	Pole->SetRelativeScale3D(FVector(0.12f, 0.12f, 4.6f));
 	Pole->SetRelativeLocation(FVector(0.f, 0.f, 230.f));
@@ -21,6 +22,7 @@ AMNShootableLight::AMNShootableLight()
 	Pole->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
 	Bulb = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Bulb"));
+	Bulb->SetMobility(EComponentMobility::Movable);
 	Bulb->SetupAttachment(RootComponent);
 	Bulb->SetRelativeScale3D(FVector(0.28f));
 	Bulb->SetRelativeLocation(FVector(0.f, 0.f, 460.f));
@@ -40,6 +42,7 @@ AMNShootableLight::AMNShootableLight()
 	}
 
 	Spot = CreateDefaultSubobject<USpotLightComponent>(TEXT("Spot"));
+	Spot->SetMobility(EComponentMobility::Movable);
 	Spot->SetupAttachment(Bulb);
 	Spot->SetRelativeRotation(FRotator(-80.f, 0.f, 0.f));
 	Spot->SetIntensity(28000.f);
@@ -51,6 +54,7 @@ AMNShootableLight::AMNShootableLight()
 	Spot->SetUseInverseSquaredFalloff(true);
 
 	Fill = CreateDefaultSubobject<UPointLightComponent>(TEXT("Fill"));
+	Fill->SetMobility(EComponentMobility::Movable);
 	Fill->SetupAttachment(Bulb);
 	Fill->SetIntensity(3500.f);
 	Fill->SetAttenuationRadius(700.f);

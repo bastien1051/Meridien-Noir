@@ -64,6 +64,7 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Garde")
 	FVector LastKnown = FVector::ZeroVector;
 
+	void ApplyLook();
 	void Neutralize(bool bLethal);
 	void SilenceDown(bool bLethal);
 	void HearNoise(const FVector& Origin, float Loudness);
@@ -72,7 +73,6 @@ public:
 	bool IsAlert() const { return State == EMNGuardState::Alerte && !bDown; }
 
 protected:
-	void TryLoadMesh();
 	float Health = 40.f;
 	bool bCountedAlert = false;
 	bool bSpotted = false;
