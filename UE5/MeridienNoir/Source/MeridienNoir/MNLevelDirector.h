@@ -1,0 +1,65 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "MNTypes.h"
+#include "MNLevelDirector.generated.h"
+
+class AMNCharacter;
+class AMNGuard;
+class AMNHostage;
+class AMNShootableLight;
+class AMNInteractPoint;
+class UMNSaveGame;
+class ACameraActor;
+
+UCLASS()
+class MERIDIENNOIR_API AMNLevelDirector : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AMNLevelDirector();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+	UPROPERTY()
+	EMNLevelId LevelId = EMNLevelId::None;
+
+	UPROPERTY()
+	TObjectPtr<ACameraActor> TitleCamera;
+
+	UPROPERTY()
+	FString TrainingPrompt;
+
+	UPROPERTY()
+	int32 TrainingStep = 0;
+
+	UPROPERTY()
+	bool bTrainingDone = false;
+
+	void BuildMarseille();
+	void BuildTraining();
+	void ClearSpawned();
+	FVector PlayerStart() const { return StartLocation; }
+	void ApplySave(UMNSaveGame* Save);
+	void FillSave(UMNSaveGame* Save) const;
+	void PrepareShot(FName ShotName);
+
+protected:
+	UPROPERTY()
+	TArray<TObjectPtr<AActor>> Spawned;
+
+	FVector StartLocation = FVector(0.f, -800.f, 120.f);
+	bool bDoorOpen = false;
+
+	AActor* SpawnMesh(const FVector& Loc, const FVector& Scale, const FRotator& Rot, UStaticMesh* Mesh, const FLinearColor& Color, bool bBlock);
+	AMNShootableLight* SpawnLamp(const FName& Id, const FVector& Loc, bool bShadow);
+	AMNGuard* SpawnGuard(const FName& Id, const FString& Name, const FVector& Loc, const TArray<FVector>& Path, bool bEnf, bool bCiv, bool bCode, bool bDummy);
+	AMNInteractPoint* SpawnPoint(EMNInteractKind Kind, const FName& Id, const FVector& Loc, const FText& Prompt);
+	void SpawnSky();
+	void ApplyColor(UPrimitiveComponent* Comp, const FLinearColor& Color);
+	UStaticMesh* CubeMesh();
+	UStaticMesh* CylinderMesh();
+	UStaticMesh* SphereMesh();
+};
