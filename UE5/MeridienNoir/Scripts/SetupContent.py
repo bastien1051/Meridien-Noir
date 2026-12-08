@@ -852,14 +852,14 @@ def clamp_textures_in(folder, max_size, character, label):
             count += 1
         except Exception as exc:
             shout("Textures %s : ECHEC %s (%s)" % (label, asset_path, exc))
-    shout("Textures %s : %d a %d, streaming oui" % (label, count, max_size))
+    shout("Textures %s : %d a %d, LOD Character, streaming oui" % (label, count, max_size))
 
 
 def clamp_imported_textures():
     clamp_textures_in("/Game/Characters/Custom/Hero", 2048, True, "Hero")
     clamp_textures_in("/Game/Characters/Custom/Guard", 1024, True, "Guard")
     clamp_textures_in("/Game/Characters/Custom/Hostage", 1024, True, "Hostage")
-    clamp_textures_in("/Game/Fab", 1024, False, "Fab")
+    clamp_textures_in("/Game/Fab", 1024, True, "Fab")
 
 
 def main():
