@@ -192,68 +192,55 @@ def try_material():
             node.set_editor_property("default_value", color)
             return node
 
-        def tex(name, x, y, normal=False):
+        def tex(name, texture, x, y, normal=False):
             node = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, x, y)
             node.set_editor_property("parameter_name", name)
+            if texture:
+                node.set_editor_property("texture", texture)
             if normal:
                 node.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
             return node
 
-        def tex_object(name, x, y):
-            node = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, x, y)
-            node.set_editor_property("parameter_name", name)
-            return node
-
         failed_links = []
 
+        def shout(message):
+            # -stdout drops LogPython Display. Warning is what the setup log actually keeps.
+            unreal.log(message)
+            unreal.log_warning(message)
+
+        try:
+            unreal.SystemLibrary.execute_console_command(None, "log LogPython All")
+            shout("LogPython verbosity = All")
+        except Exception as exc:
+            shout("log LogPython All impossible: %s" % exc)
+
         def connect(src, dst, label, src_pins, dst_pins):
-            """UE 5.8 : une entree sans nom se branche avec ''. 'Input' n'existe pas sur ComponentMask."""
             src_name = src.get_class().get_name() if src else "?"
             dst_name = dst.get_class().get_name() if dst else "?"
             for src_pin in src_pins:
                 for dst_pin in dst_pins:
                     ok = mel.connect_material_expressions(src, src_pin, dst, dst_pin)
-                    unreal.log("connect %s | %s.'%s' -> %s.'%s' = %s" % (label, src_name, src_pin, dst_name, dst_pin, ok))
+                    shout("connect %s | %s.'%s' -> %s.'%s' = %s" % (label, src_name, src_pin, dst_name, dst_pin, ok))
                     if ok:
                         return True
             failed_links.append(label)
-            unreal.log_error("ECHEC connexion %s (%s -> %s)" % (label, src_name, dst_name))
+            shout("ECHEC connexion %s (%s -> %s)" % (label, src_name, dst_name))
             return False
 
-        def mask(src, r, g, b, x, y, label):
-            node = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x, y)
-            node.set_editor_property("r", r)
-            node.set_editor_property("g", g)
-            node.set_editor_property("b", b)
-            node.set_editor_property("a", False)
-            connect(src, node, label, ("", "XYZ", "Output"), ("", "Input"))
-            return node
-
-        def divide(a, b, x, y, label):
-            node = mel.create_material_expression(mat, unreal.MaterialExpressionDivide, x, y)
-            connect(a, node, label + ".A", ("", "RGB", "Output"), ("A", ""))
-            connect(b, node, label + ".B", ("", "RGB", "Output"), ("B", ""))
-            return node
-
-        def mul(a, a_pin, b, x, y, label):
-            node = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, x, y)
-            connect(a, node, label + ".A", (a_pin, "", "RGB"), ("A", ""))
-            connect(b, node, label + ".B", ("", "RGB", "Output"), ("B", ""))
-            return node
-
-        def add(a, b, x, y, label):
-            node = mel.create_material_expression(mat, unreal.MaterialExpressionAdd, x, y)
-            connect(a, node, label + ".A", ("", "RGB", "Output"), ("A", ""))
-            connect(b, node, label + ".B", ("", "RGB", "Output"), ("B", ""))
-            return node
+        def wire_property(node, prop, label):
+            ok = mel.connect_material_property(node, "", prop)
+            shout("connect propriete %s = %s" % (label, ok))
+            if not ok:
+                failed_links.append(label)
+            return ok
 
         def load_tex(*candidates):
             for candidate in candidates:
                 asset = lib.load_asset(candidate)
                 if asset:
-                    unreal.log("texture par defaut : " + candidate)
+                    shout("texture par defaut : " + candidate)
                     return asset
-            unreal.log_error("aucune texture par defaut parmi " + ", ".join(candidates))
+            shout("aucune texture par defaut parmi " + ", ".join(candidates))
             return None
 
         default_color = load_tex(
@@ -270,86 +257,51 @@ def try_material():
             "/Engine/EngineResources/WhiteSquareTexture",
         )
 
-        wp = mel.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -2400, 0)
-        tile = scalar("UVScale", 200.0, -2400, 220)
-        uv_yz = divide(mask(wp, False, True, True, -2100, -80, "uv YZ"), tile, -1800, -80, "div YZ")
-        uv_xz = divide(mask(wp, True, False, True, -2100, 40, "uv XZ"), tile, -1800, 40, "div XZ")
-        uv_xy = divide(mask(wp, True, True, False, -2100, 160, "uv XY"), tile, -1800, 160, "div XY")
+        # Mesh UV * UVScale. No WorldPosition, no PixelNormalWS: those loops fail the Normal compile.
+        texcoord = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, 0)
+        tile = scalar("UVScale", 4.0, -900, 180)
+        uv = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -600, 40)
+        connect(texcoord, uv, "UV.A", ("", "RGB"), ("A", ""))
+        connect(tile, uv, "UV.B", ("",), ("B", ""))
 
-        normal_ws = mel.create_material_expression(mat, unreal.MaterialExpressionPixelNormalWS, -2400, 420)
-        normal_abs = mel.create_material_expression(mat, unreal.MaterialExpressionAbs, -2200, 420)
-        connect(normal_ws, normal_abs, "abs normale", ("", "XYZ", "RGB"), ("", "Input"))
-        axis_x = mask(normal_abs, True, False, False, -1900, 360, "axe X")
-        axis_y = mask(normal_abs, False, True, False, -1900, 460, "axe Y")
-        axis_z = mask(normal_abs, False, False, True, -1900, 560, "axe Z")
-        weight_sum = add(add(axis_x, axis_y, -1600, 420, "somme XY"), axis_z, -1400, 460, "somme XYZ")
-        weight_x = divide(axis_x, weight_sum, -1200, 360, "poids X")
-        weight_y = divide(axis_y, weight_sum, -1200, 460, "poids Y")
-        weight_z = divide(axis_z, weight_sum, -1200, 560, "poids Z")
+        base_sample = tex("BaseColorTex", default_color, -300, -220)
+        connect(uv, base_sample, "albedo UV", ("", "RGB"), ("Coordinates", "UVs"))
+        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -300, -40)
+        tinted = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, 40, -120)
+        connect(base_sample, tinted, "teinte.A", ("", "RGB"), ("A", ""))
+        connect(tint, tinted, "teinte.B", ("", "RGB"), ("B", ""))
+        wire_property(tinted, unreal.MaterialProperty.MP_BASE_COLOR, "BaseColor")
 
-        def triplanar(name, y, default_texture, normal=False):
-            obj = tex_object(name, -1700, y)
-            if default_texture:
-                obj.set_editor_property("texture", default_texture)
-            blended = None
-            for uv, weight, yy, tag in (
-                (uv_yz, weight_x, y, "YZ"),
-                (uv_xz, weight_y, y + 70, "XZ"),
-                (uv_xy, weight_z, y + 140, "XY"),
-            ):
-                sample = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -700, yy)
-                if normal:
-                    sample.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-                if default_texture:
-                    sample.set_editor_property("texture", default_texture)
-                connect(obj, sample, "%s tex %s" % (name, tag), ("", "RGB", "Output"), ("TextureObject", "Tex", "Texture"))
-                connect(uv, sample, "%s uv %s" % (name, tag), ("", "RGB", "Output"), ("Coordinates", "UVs"))
-                weighted = mul(sample, "RGB", weight, -350, yy, "%s * %s" % (name, tag))
-                blended = weighted if blended is None else add(blended, weighted, -120, yy, "%s +" % name)
-            return blended
-
-        base_sample = triplanar("BaseColorTex", -200, default_color)
-        tint = vector("BaseColor", unreal.LinearColor(1, 1, 1, 1), -200, 40)
-        tinted = mul(base_sample, "", tint, 80, -40, "teinte albedo")
-        albedo_ok = mel.connect_material_property(tinted, "", unreal.MaterialProperty.MP_BASE_COLOR)
-        unreal.log("connect propriete BaseColor = %s" % albedo_ok)
-        if not albedo_ok:
-            failed_links.append("MP_BASE_COLOR")
-
-        normal_sample = triplanar("NormalTex", 280, default_normal, True)
-        vertex_n = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -200, 520)
-        use_normal = scalar("UseNormal", 1.0, -200, 680)
-        normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 80, 400)
-        connect(vertex_n, normal_blend, "lerp normal A", ("", "RGB"), ("A", ""))
+        flat_normal = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, 220)
+        flat_normal.set_editor_property("constant", unreal.LinearColor(0, 0, 1, 1))
+        normal_sample = tex("NormalTex", default_normal, -300, 380, True)
+        connect(uv, normal_sample, "normal UV", ("", "RGB"), ("Coordinates", "UVs"))
+        use_normal = scalar("UseNormal", 0.0, -300, 560)
+        normal_blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 40, 360)
+        connect(flat_normal, normal_blend, "lerp normal A", ("", "RGB"), ("A", ""))
         connect(normal_sample, normal_blend, "lerp normal B", ("", "RGB"), ("B", ""))
         connect(use_normal, normal_blend, "lerp normal Alpha", ("",), ("Alpha", ""))
-        normal_ok = mel.connect_material_property(normal_blend, "", unreal.MaterialProperty.MP_NORMAL)
-        unreal.log("connect propriete Normal = %s" % normal_ok)
-        if not normal_ok:
-            failed_links.append("MP_NORMAL")
+        wire_property(normal_blend, unreal.MaterialProperty.MP_NORMAL, "Normal")
 
-        rough_value = scalar("Roughness", 0.75, -200, 820)
-        rough_sample = triplanar("RoughnessTex", 900, default_rough)
-        rough_r = mask(rough_sample, True, False, False, 40, 900, "rough R")
-        use_rough = scalar("UseRoughTex", 0.0, -200, 1040)
-        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 200, 900)
+        rough_value = scalar("Roughness", 0.75, -300, 700)
+        rough_sample = tex("RoughnessTex", default_rough, -300, 860)
+        connect(uv, rough_sample, "rough UV", ("", "RGB"), ("Coordinates", "UVs"))
+        use_rough = scalar("UseRoughTex", 0.0, -300, 1040)
+        blend = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, 40, 860)
         connect(rough_value, blend, "lerp rough A", ("",), ("A", ""))
-        connect(rough_r, blend, "lerp rough B", ("", "R", "RGB"), ("B", ""))
+        connect(rough_sample, blend, "lerp rough B", ("R", "RGB", ""), ("B", ""))
         connect(use_rough, blend, "lerp rough Alpha", ("",), ("Alpha", ""))
-        rough_ok = mel.connect_material_property(blend, "", unreal.MaterialProperty.MP_ROUGHNESS)
-        unreal.log("connect propriete Roughness = %s" % rough_ok)
-        if not rough_ok:
-            failed_links.append("MP_ROUGHNESS")
+        wire_property(blend, unreal.MaterialProperty.MP_ROUGHNESS, "Roughness")
 
-        metal = scalar("Metallic", 0.0, -480, 920)
-        mel.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
-        emissive = vector("Emissive", unreal.LinearColor(0, 0, 0, 1), -480, 1080)
-        mel.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        metal = scalar("Metallic", 0.0, -300, 1180)
+        wire_property(metal, unreal.MaterialProperty.MP_METALLIC, "Metallic")
+        emissive = vector("Emissive", unreal.LinearColor(0, 0, 0, 1), -300, 1320)
+        wire_property(emissive, unreal.MaterialProperty.MP_EMISSIVE_COLOR, "Emissive")
 
         if failed_links:
-            unreal.log_error("M_Surface : %d connexions ont echoue : %s" % (len(failed_links), ", ".join(failed_links)))
+            shout("M_Surface : %d connexions ont echoue : %s" % (len(failed_links), ", ".join(failed_links)))
         else:
-            unreal.log("M_Surface : toutes les connexions ont reussi.")
+            shout("M_Surface : toutes les connexions ont reussi.")
         mel.recompile_material(mat)
         compile_errors = None
         for method_name in ("get_compile_errors", "get_editor_compile_errors"):
@@ -362,13 +314,13 @@ def try_material():
             if callable(library_method):
                 compile_errors = list(library_method(mat))
         if compile_errors:
-            unreal.log_error("M_Surface compile errors: " + " | ".join(str(item) for item in compile_errors))
+            shout("M_Surface compile errors: " + " | ".join(str(item) for item in compile_errors))
         elif failed_links:
-            unreal.log_error("M_Surface recompile termine, mais des connexions ont echoue. Le materiau peut retomber sur le damier.")
+            shout("M_Surface recompile termine, mais des connexions ont echoue. Le materiau peut retomber sur le damier.")
         else:
-            unreal.log("M_Surface recompile_material termine sans erreur exposee par l'API. Cherchez 'Failed to compile' au-dessus : il ne doit pas y en avoir.")
+            shout("M_Surface recompile_material termine. Pas de PixelNormalWS. Cherchez 'Failed to compile' au-dessus : il ne doit pas y en avoir.")
         lib.save_asset(path)
-        print("M_Surface triplanaire : UVScale en centimetres, normal et roughness branches. Echecs=%d" % len(failed_links))
+        shout("M_Surface UV mesh x UVScale. Echecs=%d" % len(failed_links))
     except Exception as exc:
         print("Materiau non cree (le jeu reste jouable avec les materiaux moteur) :", exc)
 

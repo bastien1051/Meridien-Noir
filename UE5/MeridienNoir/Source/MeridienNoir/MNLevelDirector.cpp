@@ -76,7 +76,11 @@ void AMNLevelDirector::ApplyColor(UPrimitiveComponent* Comp, const FLinearColor&
 		MID->SetVectorParameterValue(TEXT("BaseColor"), Color);
 		MID->SetScalarParameterValue(TEXT("Roughness"), Roughness);
 		MID->SetScalarParameterValue(TEXT("Metallic"), Metallic);
-		MID->SetScalarParameterValue(TEXT("UVScale"), UVScale);
+		const FVector AbsScale = Comp->GetComponentScale().GetAbs();
+		const float Longest = FMath::Max3(AbsScale.X, AbsScale.Y, AbsScale.Z);
+		// Callers pass centimetres per tile. Basic shapes are 100 cm across UV 0-1, so repeats follow the actor scale.
+		const float Repeats = FMath::Clamp((Longest * 100.f) / FMath::Max(UVScale, 1.f), 1.f, 32.f);
+		MID->SetScalarParameterValue(TEXT("UVScale"), Repeats);
 		if (UTexture2D* Tex = LoadTex(Diffuse))
 		{
 			MID->SetTextureParameterValue(TEXT("BaseColorTex"), Tex);
@@ -113,7 +117,7 @@ void AMNLevelDirector::ApplyColor(UPrimitiveComponent* Comp, const FLinearColor&
 			if (!bLoggedWall)
 			{
 				bLoggedWall = true;
-				UE_LOG(LogMeridien, Display, TEXT("Mur : M_Surface + %s, UVScale %.0f cm."), Diffuse, UVScale);
+				UE_LOG(LogMeridien, Display, TEXT("Mur : M_Surface + %s, UVScale %.1f repetitions (tuile %.0f cm, axe %.1f)."), Diffuse, Repeats, UVScale, Longest);
 			}
 		}
 		return;
@@ -606,7 +610,7 @@ void AMNLevelDirector::BuildMarseille()
 	const TCHAR* QuayR = bAsphalt ? TEXT("asphalt_02_rough_1k") : TEXT("concrete_floor_worn_001_rough_1k");
 
 	SpawnMesh(FVector(0.f, 1800.f, -20.f), FVector(90.f, 70.f, 0.4f), FRotator::ZeroRotator, CubeMesh(), FLinearColor(0.32f, 0.32f, 0.33f), true, 0.78f, 0.f, 200.f, QuayD, QuayN, QuayR);
-	UE_LOG(LogMeridien, Display, TEXT("Sol : %s (asphalte %s), UVScale 200 cm, teinte sombre pour eviter le blanc crame."),
+	UE_LOG(LogMeridien, Display, TEXT("Sol : %s (asphalte %s), tuile 200 cm sur l'echelle de l'acteur, teinte sombre pour eviter le blanc crame."),
 		QuayD, bAsphalt ? TEXT("oui") : TEXT("non, repli concrete_floor_worn"));
 	SpawnMesh(FVector(0.f, 5200.f, 22.f), FVector(88.f, 0.55f, 0.4f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
 	SpawnMesh(FVector(2100.f, 4300.f, 18.f), FVector(0.5f, 18.f, 0.35f), FRotator::ZeroRotator, CubeMesh(), Concrete, true, 0.75f, 0.f, 160.f, WallD, WallN, WallR);
