@@ -184,20 +184,7 @@ def cleanup_role_junk(role, mesh):
                 removed += 1
             continue
         if isinstance(asset, unreal.Skeleton):
-            used_by_clip = False
-            for clip in ANIM_CLIPS:
-                anim = clip_asset(role, clip)
-                if anim:
-                    try:
-                        used_by_clip = anim.get_editor_property("skeleton") == asset
-                    except Exception:
-                        used_by_clip = False
-                    if used_by_clip:
-                        break
-            if used_by_clip:
-                continue
-            if delete_asset(asset, "squelette doublon " + name):
-                removed += 1
+            # Les squelettes orphelins sont retires apres le rebind, pas ici.
             continue
         if asset.get_class().get_name() in ("PhysicsAsset",):
             if is_anim_token(name) and delete_asset(asset, "physique " + name):
@@ -237,16 +224,83 @@ def skeletal_pipeline():
     return pipeline
 
 
-def animation_pipeline(skeleton):
-    pipeline = unreal.InterchangeGenericAssetsPipeline()
+# Garde les pipelines et le squelette vivants : Interchange stocke le squelette en pointeur faible.
+HELD_OBJECTS = []
+
+
+def hold(obj):
+    if obj:
+        HELD_OBJECTS.append(obj)
+    return obj
+
+
+def skel_path(skeleton):
+    if not skeleton:
+        return ""
+    try:
+        return skeleton.get_path_name()
+    except Exception:
+        return ""
+
+
+def anim_skeleton(anim):
+    if not anim:
+        return None
+    try:
+        return anim.get_editor_property("skeleton")
+    except Exception:
+        return None
+
+
+def same_skeleton(anim, skeleton):
+    return skel_path(anim_skeleton(anim)) != "" and skel_path(anim_skeleton(anim)) == skel_path(skeleton)
+
+
+def skeletal_settings(pipeline):
+    """5.8 expose data sur certaines builds et properties dans l'API. On ecrit les deux."""
+    found = []
+    for attr in (
+        "common_skeletal_meshes_and_animations_data",
+        "common_skeletal_meshes_and_animations_properties",
+    ):
+        try:
+            common = pipeline.get_editor_property(attr)
+        except Exception as exc:
+            shout("Pipeline %s absent (%s)" % (attr, exc))
+            continue
+        if common:
+            shout("Pipeline squelette via %s" % attr)
+            found.append(common)
+    return found
+
+
+def bind_role_skeleton(common, skeleton):
+    set_prop(common, ("import_only_animations",), True, "Skeletal")
+    set_prop(common, ("use_existing_skeleton",), True, "Skeletal")
+    set_prop(common, ("try_auto_select_skeleton",), False, "Skeletal")
+    set_prop(common, ("skeleton",), skeleton, "Skeletal")
+    try:
+        got = common.get_editor_property("skeleton")
+    except Exception as exc:
+        shout("Skeletal.skeleton illisible (%s)" % exc)
+        return False
+    shout("Skeletal.skeleton relu : %s" % (skel_path(got) or "None"))
+    return skel_path(got) == skel_path(skeleton) and skel_path(skeleton) != ""
+
+
+def configure_anim_pipeline(skeleton, clip):
+    pipeline = hold(unreal.InterchangeGenericAssetsPipeline())
+    hold(skeleton)
     mesh_pipe = pipeline.get_editor_property("mesh_pipeline")
     set_prop(mesh_pipe, ("import_skeletal_meshes",), False, "Mesh")
     set_prop(mesh_pipe, ("import_static_meshes",), False, "Mesh")
-    common = pipeline.get_editor_property("common_skeletal_meshes_and_animations_properties")
-    set_prop(common, ("import_only_animations",), True, "Skeletal")
-    set_prop(common, ("skeleton",), skeleton, "Skeletal")
+    commons = skeletal_settings(pipeline)
+    if not commons or not any(bind_role_skeleton(common, skeleton) for common in commons):
+        return None
     anim = pipeline.get_editor_property("animation_pipeline")
     set_prop(anim, ("import_animations",), True, "Anim")
+    set_prop(pipeline, ("asset_name",), clip, "Pipeline")
+    set_prop(pipeline, ("use_source_name_for_asset",), False, "Pipeline")
     material = pipeline.get_editor_property("material_pipeline")
     set_prop(material, ("import_materials", "b_import_materials"), False, "Material")
     return pipeline
@@ -330,14 +384,170 @@ def import_role_mesh(role):
     return mesh
 
 
+def is_anim_sequence(asset):
+    return asset is not None and asset.get_class().get_name() in ("AnimSequence", "AnimMontage", "AnimComposite")
+
+
+def clip_names(clip):
+    return (clip, clip + "_Anim", clip + "_anim")
+
+
+def find_clip_anims(role, clip):
+    dest = "/Game/Characters/Custom/" + role
+    found = []
+    seen = set()
+    for name in clip_names(clip):
+        asset = unreal.EditorAssetLibrary.load_asset(dest + "/" + name)
+        if is_anim_sequence(asset) and asset.get_path_name() not in seen:
+            found.append(asset)
+            seen.add(asset.get_path_name())
+    for candidate in list_role_assets(dest):
+        if not is_anim_sequence(candidate) or candidate.get_path_name() in seen:
+            continue
+        name = candidate.get_name()
+        if name in clip_names(clip) or name.startswith(clip + "_"):
+            found.append(candidate)
+            seen.add(candidate.get_path_name())
+    return found
+
+
 def clip_asset(role, clip):
-    path = "/Game/Characters/Custom/%s/%s" % (role, clip)
-    asset = unreal.EditorAssetLibrary.load_asset(path)
-    if asset and asset.get_class().get_name() in ("AnimSequence", "AnimMontage", "AnimComposite"):
-        return asset
-    for candidate in list_role_assets("/Game/Characters/Custom/" + role):
-        if candidate.get_class().get_name() == "AnimSequence" and candidate.get_name() == clip:
-            return candidate
+    anims = find_clip_anims(role, clip)
+    return anims[0] if anims else None
+
+
+def purge_bad_clip(role, clip, skeleton):
+    for anim in find_clip_anims(role, clip):
+        if not same_skeleton(anim, skeleton):
+            delete_asset(anim, "sequence sans le squelette %s" % role)
+
+
+def assign_skeleton(anim, skeleton):
+    if same_skeleton(anim, skeleton):
+        return True
+    try:
+        anim.set_editor_property("skeleton", skeleton)
+    except Exception as exc:
+        shout("Reassign set_editor_property %s ECHEC %s" % (anim.get_name(), exc))
+    if same_skeleton(anim, skeleton):
+        shout("Clip %s squelette reassigne" % anim.get_name())
+        unreal.EditorAssetLibrary.save_loaded_asset(anim)
+        return True
+    for method_name in ("set_skeleton", "replace_skeleton"):
+        method = getattr(anim, method_name, None)
+        if not callable(method):
+            continue
+        try:
+            method(skeleton)
+        except Exception as exc:
+            shout("Reassign %s %s ECHEC %s" % (method_name, anim.get_name(), exc))
+            continue
+        if same_skeleton(anim, skeleton):
+            shout("Clip %s squelette via %s" % (anim.get_name(), method_name))
+            unreal.EditorAssetLibrary.save_loaded_asset(anim)
+            return True
+    return False
+
+
+def as_asset_list(result):
+    assets = []
+    if result is None:
+        return assets
+    if isinstance(result, (list, tuple)):
+        for item in result:
+            assets.extend(as_asset_list(item))
+        return assets
+    if hasattr(result, "get_class"):
+        assets.append(result)
+    return assets
+
+
+def import_via_interchange(filename, dest, clip, skeleton):
+    pipeline = configure_anim_pipeline(skeleton, clip)
+    if not pipeline:
+        shout("Clip %s : pipeline Interchange sans squelette" % clip)
+        return []
+    try:
+        source = unreal.InterchangeManager.create_source_data(filename)
+        params = unreal.ImportAssetParameters()
+        params.is_automated = True
+        params.replace_existing = True
+        try:
+            params.set_editor_property("destination_name", clip)
+        except Exception as exc:
+            shout("destination_name absent (%s)" % exc)
+        try:
+            params.override_pipelines.append(pipeline)
+        except Exception:
+            params.override_pipelines.append(unreal.SoftObjectPath(pipeline.get_path_name()))
+        hold(params)
+        manager = unreal.InterchangeManager.get_interchange_manager_scripted()
+        result = manager.import_asset(dest, source, params)
+        assets = as_asset_list(result)
+        shout("Interchange %s : %d objets" % (clip, len(assets)))
+        return assets
+    except Exception as exc:
+        shout("Interchange %s ECHEC %s" % (clip, exc))
+        return []
+
+
+def import_via_fbx_factory(filename, dest, clip, skeleton):
+    task = make_interchange_task(filename, dest, clip)
+    try:
+        options = hold(unreal.FbxImportUI())
+        options.set_editor_property("automated_import_should_detect_type", False)
+        options.set_editor_property("import_mesh", False)
+        options.set_editor_property("import_as_skeletal", True)
+        options.set_editor_property("import_animations", True)
+        options.set_editor_property("skeleton", skeleton)
+        try:
+            options.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_ANIMATION)
+        except Exception as exc:
+            shout("FBXIT_ANIMATION absent (%s)" % exc)
+        task.factory = unreal.FbxFactory()
+        task.options = options
+        shout("FBX factory %s squelette %s" % (clip, skel_path(skeleton)))
+        return import_task(task)
+    except Exception as exc:
+        shout("FBX factory %s ECHEC %s" % (clip, exc))
+        return []
+
+
+def new_anim_sequences(imported, role, clip, before):
+    anims = [asset for asset in imported if is_anim_sequence(asset)]
+    if anims:
+        return anims
+    for asset in list_role_assets("/Game/Characters/Custom/" + role):
+        if is_anim_sequence(asset) and asset.get_path_name() not in before and (
+            asset.get_name() in clip_names(clip) or asset.get_name().startswith(clip)
+        ):
+            anims.append(asset)
+    return anims
+
+
+def canonicalize_clip(role, clip, anim):
+    dest = "/Game/Characters/Custom/%s/%s" % (role, clip)
+    package = anim.get_path_name().split(".")[0]
+    if package == dest:
+        return anim
+    occupying = unreal.EditorAssetLibrary.load_asset(dest)
+    if occupying and occupying.get_path_name() != anim.get_path_name():
+        delete_asset(occupying, "libere le nom " + clip)
+    ok = unreal.EditorAssetLibrary.rename_asset(anim.get_path_name(), dest)
+    shout("Clip %s renomme vers %s : %s" % (anim.get_name(), clip, ok))
+    renamed = unreal.EditorAssetLibrary.load_asset(dest)
+    return renamed if is_anim_sequence(renamed) else anim
+
+
+def settle_clip(role, clip, skeleton, imported):
+    anims = [asset for asset in imported if is_anim_sequence(asset)]
+    if not anims:
+        anims = find_clip_anims(role, clip)
+    for anim in anims:
+        if not same_skeleton(anim, skeleton):
+            assign_skeleton(anim, skeleton)
+        if same_skeleton(anim, skeleton):
+            return canonicalize_clip(role, clip, anim)
     return None
 
 
@@ -348,56 +558,57 @@ def import_role_anim(role, clip, skeleton):
     if not os.path.isfile(filename):
         shout("Clip %s/%s : ECHEC fbx absent" % (role, clip))
         return False
-    existing = clip_asset(role, clip)
-    if existing:
-        shout("Clip %s/%s deja present" % (role, clip))
-        return True
-    blocking = unreal.EditorAssetLibrary.load_asset(dest + "/" + clip)
-    if blocking and not isinstance(blocking, unreal.AnimSequence):
-        delete_asset(blocking, "remplace par une animation")
-    task = make_interchange_task(filename, dest, clip)
-    try:
-        task.options = animation_pipeline(skeleton)
-    except Exception as exc:
-        shout("Clip %s/%s : pipeline ECHEC %s" % (role, clip, exc))
-        return False
+    purge_bad_clip(role, clip, skeleton)
+    if any(same_skeleton(anim, skeleton) for anim in find_clip_anims(role, clip)):
+        anim = settle_clip(role, clip, skeleton, find_clip_anims(role, clip))
+        if anim and same_skeleton(anim, skeleton):
+            shout("Clip %s/%s deja sur %s" % (role, clip, skel_path(skeleton)))
+            return True
     before = {asset.get_path_name() for asset in list_role_assets(dest)}
-    try:
-        imported = import_task(task)
-    except Exception as exc:
-        shout("Clip %s/%s : ECHEC import %s" % (role, clip, exc))
-        return False
-    anims = [asset for asset in imported if asset.get_class().get_name() == "AnimSequence"]
-    if not anims:
-        for asset in list_role_assets(dest):
-            if asset.get_path_name() not in before and asset.get_class().get_name() == "AnimSequence":
-                anims.append(asset)
-    if not anims:
-        shout("Clip %s/%s : ECHEC aucune AnimSequence" % (role, clip))
-        return False
-    anim = anims[0]
-    target = dest + "/" + clip
-    if anim.get_path_name() != target and anim.get_path_name() != target + "." + clip:
-        ok = unreal.EditorAssetLibrary.rename_asset(anim.get_path_name(), target)
-        shout("Clip %s renomme vers %s : %s" % (anim.get_name(), clip, ok))
-    # Un FBX d'anim peut encore deposer un mesh ou des textures. On les retire apres coup.
-    mesh = find_skeletal_mesh(role)
-    cleanup_role_junk(role, mesh)
-    return clip_asset(role, clip) is not None
+    imported = import_via_interchange(filename, dest, clip, skeleton)
+    anim = settle_clip(role, clip, skeleton, new_anim_sequences(imported, role, clip, before))
+    if not anim or not same_skeleton(anim, skeleton):
+        shout("Clip %s/%s : Interchange sans le squelette du role, repli FBX" % (role, clip))
+        purge_bad_clip(role, clip, skeleton)
+        before = {asset.get_path_name() for asset in list_role_assets(dest)}
+        imported = import_via_fbx_factory(filename, dest, clip, skeleton)
+        anim = settle_clip(role, clip, skeleton, new_anim_sequences(imported, role, clip, before))
+    if anim and same_skeleton(anim, skeleton):
+        shout("Clip %s/%s squelette ok %s" % (role, clip, skel_path(anim_skeleton(anim))))
+        return True
+    shout("Clip %s/%s : ECHEC squelette %s" % (role, clip, skel_path(anim_skeleton(anim)) or "aucun"))
+    return False
 
 
-def log_role_clips(role):
+def log_role_clips(role, skeleton):
     states = []
     for clip in ANIM_CLIPS:
-        states.append("ok" if clip_asset(role, clip) else "absent")
+        anim = clip_asset(role, clip)
+        states.append("ok" if anim and same_skeleton(anim, skeleton) else "absent")
     shout(
         "Clips %s : idle %s, walk %s, run %s, crouch %s, mort %s"
         % (role, states[0], states[1], states[2], states[3], states[4])
     )
 
 
+def drop_orphan_skeletons(role, skeleton):
+    dest = "/Game/Characters/Custom/" + role
+    for asset in list_role_assets(dest):
+        if not isinstance(asset, unreal.Skeleton):
+            continue
+        if skel_path(asset) == skel_path(skeleton):
+            continue
+        referenced = False
+        for other in list_role_assets(dest):
+            if is_anim_sequence(other) and skel_path(anim_skeleton(other)) == skel_path(asset):
+                referenced = True
+                break
+        if not referenced:
+            delete_asset(asset, "squelette orphelin " + asset.get_name())
+
+
 def import_characters():
-    """Mesh <Role>.fbx, puis Idle/Walk/Run/Crouch_Walk/Death en animation seule sur son squelette."""
+    """Mesh <Role>.fbx, puis les 5 clips sur le squelette de ce mesh. ok exige ce squelette."""
     for role in ROLES:
         folder = os.path.join(CONTENT, "External", "Characters", role)
         if not os.path.isdir(folder):
@@ -405,18 +616,20 @@ def import_characters():
             continue
         mesh = import_role_mesh(role)
         if not mesh:
-            log_role_clips(role)
+            log_role_clips(role, None)
             continue
-        cleanup_role_junk(role, mesh)
         skeleton = mesh.get_editor_property("skeleton")
+        hold(skeleton)
         if not skeleton:
             shout("Clips %s : ECHEC squelette absent" % role)
-            log_role_clips(role)
+            log_role_clips(role, None)
             continue
-        shout("Squelette %s : %s" % (role, skeleton.get_path_name()))
+        shout("Squelette %s : %s" % (role, skel_path(skeleton)))
         for clip in ANIM_CLIPS:
             import_role_anim(role, clip, skeleton)
-        log_role_clips(role)
+        drop_orphan_skeletons(role, skeleton)
+        cleanup_role_junk(role, mesh)
+        log_role_clips(role, skeleton)
 
 
 def import_models():

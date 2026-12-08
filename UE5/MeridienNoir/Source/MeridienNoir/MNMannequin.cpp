@@ -102,31 +102,57 @@ namespace
 		return LoadFirst<USkeletalMesh>(Paths, UE_ARRAY_COUNT(Paths));
 	}
 
+	bool ClipHasSkeleton(const UAnimationAsset* Clip)
+	{
+		return Clip && Clip->GetSkeleton() != nullptr;
+	}
+
+	UAnimationAsset* LoadNamedClip(const FString& Folder, const FString& Name)
+	{
+		const FString Direct = FString::Printf(TEXT("%s/%s.%s"), *Folder, *Name, *Name);
+		if (UAnimationAsset* Clip = LoadObject<UAnimationAsset>(nullptr, *Direct, nullptr, LOAD_NoWarn))
+		{
+			if (ClipHasSkeleton(Clip))
+			{
+				return Clip;
+			}
+		}
+		return nullptr;
+	}
+
 	UAnimationAsset* LoadRoleAnim(EMNCostume Costume, const TCHAR* Token)
 	{
 		if (const TCHAR* Role = RoleName(Costume))
 		{
-			const FString Direct = FString::Printf(TEXT("/Game/Characters/Custom/%s/%s.%s"), Role, Token, Token);
-			if (UAnimationAsset* Clip = LoadObject<UAnimationAsset>(nullptr, *Direct, nullptr, LOAD_NoWarn))
+			const FString Folder = FString::Printf(TEXT("/Game/Characters/Custom/%s"), Role);
+			if (UAnimationAsset* Clip = LoadNamedClip(Folder, Token))
 			{
 				return Clip;
 			}
-			const FString Folder = FString::Printf(TEXT("/Game/Characters/Custom/%s"), Role);
+			if (UAnimationAsset* Clip = LoadNamedClip(Folder, FString(Token) + TEXT("_Anim")))
+			{
+				return Clip;
+			}
 			FAssetRegistryModule& Assets = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 			TArray<FString> Scan;
 			Scan.Add(Folder);
 			Assets.Get().ScanPathsSynchronous(Scan, true);
 			TArray<FAssetData> Found;
 			Assets.Get().GetAssetsByPath(*Folder, Found, true);
+			const FString AnimName = FString(Token) + TEXT("_Anim");
 			for (const FAssetData& Data : Found)
 			{
-				if (!Data.AssetName.ToString().Equals(Token, ESearchCase::IgnoreCase))
+				const FString Name = Data.AssetName.ToString();
+				if (!Name.Equals(Token, ESearchCase::IgnoreCase) && !Name.Equals(AnimName, ESearchCase::IgnoreCase))
 				{
 					continue;
 				}
 				if (UAnimationAsset* Clip = Cast<UAnimationAsset>(Data.GetAsset()))
 				{
-					return Clip;
+					if (ClipHasSkeleton(Clip))
+					{
+						return Clip;
+					}
 				}
 			}
 		}
